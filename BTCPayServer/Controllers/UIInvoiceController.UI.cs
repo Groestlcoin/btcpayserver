@@ -19,6 +19,7 @@ using BTCPayServer.Models.PaymentRequestViewModels;
 using BTCPayServer.Payments;
 using BTCPayServer.Payments.Lightning;
 using BTCPayServer.Payouts;
+using BTCPayServer.Plugins.Translations;
 using BTCPayServer.Plugins.Wallets;
 using BTCPayServer.Plugins.Webhooks.Views;
 using BTCPayServer.Rating;
@@ -195,6 +196,7 @@ namespace BTCPayServer.Controllers
         }
 
         [XFrameOptions(null)]
+        [UseStoreLanguage]
         [HttpGet("i/{invoiceId}/receipt")]
         public async Task<IActionResult> InvoiceReceipt(string invoiceId, [FromQuery] bool print = false)
         {
@@ -1287,12 +1289,14 @@ namespace BTCPayServer.Controllers
             }
             if (newState == "invalid")
             {
-                await _InvoiceRepository.MarkInvoiceStatus(invoiceId, InvoiceStatus.Invalid);
+                if (!await _InvoiceRepository.MarkInvoiceStatus(invoiceId, InvoiceStatus.Invalid))
+                    return BadRequest(model);
                 model.StatusString = new InvoiceState(InvoiceStatus.Invalid, InvoiceExceptionStatus.Marked).ToString();
             }
             else if (newState == "settled")
             {
-                await _InvoiceRepository.MarkInvoiceStatus(invoiceId, InvoiceStatus.Settled);
+                if (!await _InvoiceRepository.MarkInvoiceStatus(invoiceId, InvoiceStatus.Settled))
+                    return BadRequest(model);
                 model.StatusString = new InvoiceState(InvoiceStatus.Settled, InvoiceExceptionStatus.Marked).ToString();
             }
 
