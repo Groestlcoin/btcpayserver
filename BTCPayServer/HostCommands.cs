@@ -39,15 +39,15 @@ public static class HostCommands
     /// </summary>
     public const string ShowAuthorizedKeys = "showauthorizedkeys";
     /// <summary>
-    /// Replaces the authorized SSH public keys with the content provided by BTCPay Server.
+    /// Replaces the authorized SSH public keys with the content provided by GRSPay Server.
     /// </summary>
     public const string SetAuthorizedKeys = "setauthorizedkeys";
     /// <summary>
-    /// Starts the host-side domain change process for the BTCPay Server instance.
+    /// Starts the host-side domain change process for the GRSPay Server instance.
     /// </summary>
     public const string ChangeDomain = "changedomain";
     /// <summary>
-    /// Starts the host-side update process for BTCPay Server.
+    /// Starts the host-side update process for GRSPay Server.
     /// </summary>
     public const string Update = "update";
     /// <summary>
@@ -55,7 +55,7 @@ public static class HostCommands
     /// </summary>
     public const string Clean = "clean";
     /// <summary>
-    /// Starts a host-side restart of BTCPay Server and related services.
+    /// Starts a host-side restart of GRSPay Server and related services.
     /// </summary>
     public const string Restart = "restart";
 }

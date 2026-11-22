@@ -799,7 +799,7 @@ public class LightningTests(ITestOutputHelper testOutputHelper) : UnitTestBase(t
         Assert.Equal(InvoiceStatus.Settled, fetchedInvoice.Status);
         Assert.Equal(InvoiceExceptionStatus.None, fetchedInvoice.ExceptionStatus);
 
-        //BTCPay will attempt to cancel previous bolt11 invoices so that there are less weird edge case scenarios
+        //GRSPay will attempt to cancel previous bolt11 invoices so that there are less weird edge case scenarios
         TestLogs.LogInformation($"Attempting to pay invoice {invoice.Id} original full amount bolt11 invoice");
         var res = await tester.SendLightningPaymentAsync(invoice);
         Assert.Equal(PayResult.Error, res.Result);

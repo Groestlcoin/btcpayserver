@@ -242,7 +242,7 @@ retry:
                         {
                             throw new ConfigException(
                                 "This database requires an intermediate upgrade. " +
-                                "Upgrade to BTCPay Server 1.12.x or 1.13.x first, then upgrade to this version.");
+                                "Upgrade to GRSPay Server 1.12.x or 1.13.x first, then upgrade to this version.");
                         }
                         throw;
                     }

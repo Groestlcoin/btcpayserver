@@ -55,7 +55,7 @@ fi
 mkdir "$ROOT_DIR"
 cd "$ROOT_DIR"
 
-printf '==> Building BTCPay Server checkout once\n'
+printf '==> Building GRSPay Server checkout once\n'
 dotnet build "$BTCPAY_ABS/BTCPayServer/BTCPayServer.csproj" -c Release --nologo -v quiet /clp:ErrorsOnly || exit 1
 
 printf '\n==> Cloning plugin source repositories\n'
@@ -71,7 +71,7 @@ git clone "$CASHU_REPO" cashu-plugin
 git clone "$TETHER_REPO" tether-plugin
 git clone "$USDC_REPO" usdc-plugin
 
-printf '\n==> Initializing non-BTCPay plugin submodules\n'
+printf '\n==> Initializing non-GRSPay plugin submodules\n'
 GIT_LFS_SKIP_SMUDGE=1 git -C blink submodule update --init --depth 1 --recommend-shallow --filter=blob:none submodules/walletwasabi
 git -C cashu-plugin submodule update --init --depth 1 --recommend-shallow --filter=blob:none submodules/DotNut
 
@@ -177,7 +177,7 @@ build_all() {
 }
 
 printf '\n==> Environment\n'
-printf 'BTCPay checkout: '
+printf 'GRSPay checkout: '
 git -C "$BTCPAY_ABS" rev-parse HEAD
 printf 'dotnet SDK: '
 dotnet --version

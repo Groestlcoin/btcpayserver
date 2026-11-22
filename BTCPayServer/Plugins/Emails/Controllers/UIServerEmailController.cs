@@ -42,9 +42,9 @@ public class UIServerEmailController(
     protected override async Task<(string Subject, string Body)> GetTestMessage(Context ctx)
     {
         var serverSettings = await settingsRepository.GetSettingAsync<ServerSettings>();
-        var serverName = string.IsNullOrEmpty(serverSettings?.ServerName) ? "BTCPay Server" : serverSettings.ServerName;
+        var serverName = string.IsNullOrEmpty(serverSettings?.ServerName) ? "GRSPay Server" : serverSettings.ServerName;
         return ($"{serverName}: Email test",
-            "You received it, the BTCPay Server SMTP settings work.");
+            "You received it, the GRSPay Server SMTP settings work.");
     }
 
     private Context CreateContext()

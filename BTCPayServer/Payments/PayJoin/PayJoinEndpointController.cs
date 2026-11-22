@@ -189,7 +189,7 @@ namespace BTCPayServer.Payments.PayJoin
                     return BadRequest(CreatePayjoinError("original-psbt-rejected", "The PSBT should be finalized"));
                 ctx.OriginalTransaction = psbt.ExtractTransaction();
             }
-            // BTCPay Server implementation support a transaction instead of PSBT
+            // GRSPay Server implementation support a transaction instead of PSBT
             else
             {
                 psbtFormat = false;
@@ -565,7 +565,7 @@ namespace BTCPayServer.Payments.PayJoin
                     details.PayjoinInformation.CoinjoinTransactionHash, details.PayjoinInformation.ContributedOutPoints);
 
             ctx.Success();
-            // BTCPay Server support PSBT set as hex
+            // GRSPay Server support PSBT set as hex
             if (psbtFormat && HexEncoder.IsWellFormed(rawBody))
             {
                 return Ok(newPsbt.ToHex());
@@ -574,7 +574,7 @@ namespace BTCPayServer.Payments.PayJoin
             {
                 return Ok(newPsbt.ToBase64());
             }
-            // BTCPay Server should returns transaction if received transaction
+            // GRSPay Server should returns transaction if received transaction
             else
                 return Ok(newTx.ToHex());
         }

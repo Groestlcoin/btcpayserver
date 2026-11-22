@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# In the BTCPay Server Docker image, btcpay-host forwards host command calls
+# In the GRSPay Server Docker image, btcpay-host forwards host command calls
 # over SSH to BTCPAY_SSHCONNECTION, using BTCPAY_SSHKEYFILE when configured.
 
 connection="${BTCPAY_SSHCONNECTION:-}"

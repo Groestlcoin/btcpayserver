@@ -163,7 +163,7 @@ public class UIServerMonetizationController(
 
             if (!ModelState.IsValid)
                 return await Monetization();
-            var (_, offeringId) = await appService.CreateOffering(selectedStore, "BTCPay Server Access");
+            var (_, offeringId) = await appService.CreateOffering(selectedStore, "GRSPay Server Access");
 
             var features = CreateDefaultFeatures(offeringId);
             foreach (var e in features.Values)
@@ -364,7 +364,7 @@ public class UIServerMonetizationController(
     {
         var features = new[]
         {
-            (MonetizationFeatures.CanAccess, StringLocalizer["Can access BTCPay Server"].Value),
+            (MonetizationFeatures.CanAccess, StringLocalizer["Can access GRSPay Server"].Value),
         }.Select(e => new FeatureData()
         {
             CustomId = e.Item1,

@@ -433,7 +433,7 @@ namespace BTCPayServer
         }
 
         /// <summary>
-        /// Add a raw SQL migration to run when BTCPay Server starts
+        /// Add a raw SQL migration to run when GRSPay Server starts
         /// </summary>
         /// <param name="services"></param>
         /// <param name="migrationId">A unique id for the migration. Migrations execute in alphabetic order, so we suggest to prefix the date of creation of the migration. (eg. 20260106_cleanupappidentities)</param>

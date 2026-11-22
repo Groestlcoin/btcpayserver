@@ -490,14 +490,14 @@ namespace BTCPayServer.Tests
 
                 if (abort)
                 {
-                    TestLogs.LogInformation("Aborting BTCPay Server test host...");
+                    TestLogs.LogInformation("Aborting GRSPay Server test host...");
                     try
                     {
                         await host.ForceStop();
                     }
                     catch (Exception ex)
                     {
-                        TestLogs.LogInformation($"BTCPay Server test host abort failed: {ex.Message}");
+                        TestLogs.LogInformation($"GRSPay Server test host abort failed: {ex.Message}");
                     }
                     finally
                     {
@@ -510,11 +510,11 @@ namespace BTCPayServer.Tests
                     try
                     {
                         await host.ForceStop();
-                        TestLogs.LogInformation("BTCPay Server test host stopped");
+                        TestLogs.LogInformation("GRSPay Server test host stopped");
                     }
                     catch (Exception ex)
                     {
-                        TestLogs.LogInformation($"BTCPay Server test host did not stop. ({ex.Message})");
+                        TestLogs.LogInformation($"GRSPay Server test host did not stop. ({ex.Message})");
                     }
                     finally
                     {
