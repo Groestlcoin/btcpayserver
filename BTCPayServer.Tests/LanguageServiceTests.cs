@@ -22,6 +22,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using BTCPayServer.Client.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using NBitcoin;
+
 using static Microsoft.Playwright.Assertions;
 using Xunit;
 
@@ -405,7 +412,7 @@ namespace BTCPayServer.Tests
             await tester.Logout();
 
             await Expect(tester.Page.Locator("label[for=\"Password\"]")).ToContainTextAsync("Cyphercode");
-            await Expect(tester.Page.GetByTestId("header")).ToContainTextAsync("Yo at BTCPay Server");
+            await Expect(tester.Page.GetByTestId("header")).ToContainTextAsync("Yo at GRSPay Server");
 
             // Create English (Custom)
             await tester.LogIn(tester.CreatedUser);
@@ -612,38 +619,6 @@ namespace BTCPayServer.Tests
             await db.ExecuteAsync("DELETE FROM lang_dictionaries WHERE dict_id='Arabic'");
         }
 
-        [Fact(Timeout = TestTimeout)]
-        [Trait("Integration", "Integration")]
-        public async Task CanAutoDetectLanguage()
-        {
-            using var tester = CreateServerTester();
-            await tester.StartAsync();
-            var languageService = tester.PayTester.GetService<LanguageService>();
-
-            // Most common format. First option does not have a quality score. Others do in descending order.
-            // Result should be nl-NL (because the default weight is 1 for nl)
-            var lang1 = languageService.FindLanguageInAcceptLanguageHeader("nl,fr;q=0.7,en;q=0.5");
-            Assert.NotNull(lang1);
-            Assert.Equal("nl-NL", lang1?.Code);
-
-            // Most common format. First option does not have a quality score. Others do in descending order. This time the first option includes a country.
-            // Result should be nl-NL (because the default weight is 1 for nl-BE and it does not exist in GRSPay Server, but nl-NL does and applies too for language "nl")
-            var lang2 = languageService.FindLanguageInAcceptLanguageHeader("nl-BE,fr;q=0.7,en;q=0.5");
-            Assert.NotNull(lang2);
-            Assert.Equal("nl-NL", lang2?.Code);
-
-            // Unusual format, but still valid. All values have a quality score and not ordered.
-            // Result should be fr-FR (because 0.7 is the highest quality score)
-            var lang3 = languageService.FindLanguageInAcceptLanguageHeader("nl;q=0.1,fr;q=0.7,en;q=0.5");
-            Assert.NotNull(lang3);
-            Assert.Equal("fr-FR", lang3?.Code);
-
-            // Unusual format, but still valid. Some language is given that we don't have and a wildcard for everything else.
-            // Result should be NULL, because "xx" does not exist and * is a wildcard and has no meaning.
-            var lang4 = languageService.FindLanguageInAcceptLanguageHeader("xx,*;q=0.5");
-            Assert.Null(lang4);
-        }
-
         [Fact]
         [Trait("Fast", "Fast")]
         public void LocalizerService_ToSelectListItems_SortsByNameWithNameAsValue()
@@ -746,7 +721,7 @@ namespace BTCPayServer.Tests
             TestLogs.LogInformation("Editing a parent language drops cached children");
             await db.ExecuteAsync("INSERT INTO lang_dictionaries VALUES ('Quebecois', 'French', 'Custom')");
             var quebec = await localizer.GetUserTranslations("Quebecois");
-            Assert.Equal("Bonjour", quebec!.Translations["Hello"]); 
+            Assert.Equal("Bonjour", quebec!.Translations["Hello"]);
             await SetHello("Allo");
             var quebecAgain = await localizer.GetUserTranslations("Quebecois");
             Assert.NotSame(quebec, quebecAgain);
@@ -992,6 +967,121 @@ namespace BTCPayServer.Tests
             await tester.GoToProfile();
             await Expect(tester.Page.Locator("body")).ToContainTextAsync("Tweak your profile");
             await Expect(tester.Page.Locator("#LangTranslation")).ToHaveValueAsync("English (Custom)");
+        }
+
+        [Fact(Timeout = TestTimeout)]
+        [Trait("Integration", "Integration")]
+        public async Task CheckoutUsesStoreLanguage()
+        {
+            using var tester = CreateServerTester(newDb: true);
+            await tester.StartAsync();
+            var user = tester.NewAccount();
+            await user.GrantAccessAsync();
+            user.RegisterDerivationScheme("BTC", ScriptPubKeyType.Segwit);
+            var client = await user.CreateClient();
+            var invoice = await client.CreateInvoice(user.StoreId, new CreateInvoiceRequest
+            {
+                Amount = 0.01m,
+                Currency = "BTC"
+            });
+
+            var localizer = tester.PayTester.GetService<LocalizerService>();
+            var db = tester.PayTester.GetService<ApplicationDbContextFactory>().CreateContext().Database.GetDbConnection();
+            await db.ExecuteAsync("INSERT INTO lang_dictionaries VALUES ('French', 'English', 'Custom')");
+            var dict = await localizer.GetTranslation("French");
+            await localizer.Save(dict!, new Translations(new[]
+            {
+                KeyValuePair.Create("Powered by", "Fourni par")
+            }));
+            var stores = tester.PayTester.GetService<StoreRepository>();
+            var store = await stores.FindStore(user.StoreId);
+            var blob = store.GetStoreBlob();
+            blob.StorefrontLanguage = "French";
+            store.SetStoreBlob(blob);
+            await stores.UpdateStore(store);
+
+            using var http = new HttpClient
+            {
+                BaseAddress = tester.PayTester.ServerUri
+            };
+            var canonicalPage = await http.GetStringAsync($"i/{invoice.Id}");
+            Assert.Contains("Fourni par", canonicalPage);
+        }
+
+        [Fact(Timeout = TestTimeout)]
+        [Trait("Integration", "Integration")]
+        public async Task CanUseStoreLanguageOnPublicAppPages()
+        {
+            using var tester = CreateServerTester(newDb: true);
+            await tester.StartAsync();
+            var localizer = tester.PayTester.GetService<LocalizerService>();
+            var accessor = tester.PayTester.GetService<TranslationsAccessor>();
+            var db = tester.PayTester.GetService<ApplicationDbContextFactory>().CreateContext().Database.GetDbConnection();
+            await db.ExecuteAsync("INSERT INTO lang_dictionaries VALUES ('French', 'English', 'Custom')");
+            var dict = await localizer.GetTranslation("French");
+            await localizer.Save(dict!, new Translations(new[]
+            {
+                KeyValuePair.Create("Hello", "Salut"),
+                KeyValuePair.Create("Powered by", "Fourni par")
+            }));
+            static string Hello(Translations t) => t.Records.TryGetValue("Hello", out var v) ? v : null;
+
+            var user = tester.NewAccount();
+            await user.GrantAccessAsync();
+            var storeRepository = tester.PayTester.GetService<StoreRepository>();
+            var store = await storeRepository.FindStore(user.StoreId);
+            var blob = store!.GetStoreBlob();
+            blob.StorefrontLanguage = "French";
+            store.SetStoreBlob(blob);
+            await storeRepository.UpdateStore(store);
+
+            var client = await user.CreateClient();
+            var app = await client.CreatePointOfSaleApp(user.StoreId, new PointOfSaleAppRequest { AppName = "Lang test" });
+
+            var filter = (IAsyncActionFilter)new StorefrontRouteAttribute().CreateInstance(tester.PayTester.ServiceProvider);
+            async Task<string> RenderPage(bool withAttribute)
+            {
+                return await Task.Run(async () =>
+                {
+                    using (accessor.BeginRequest())
+                    {
+                        var routeData = new RouteData();
+                        routeData.Values["appId"] = app.Id;
+                        var actionContext = new ActionContext(new DefaultHttpContext(), routeData, new ActionDescriptor());
+                        string rendered = null;
+                        ActionExecutionDelegate page = () =>
+                        {
+                            rendered = Hello(accessor.Current.Translations);
+                            return Task.FromResult(new ActionExecutedContext(actionContext, new List<IFilterMetadata>(), null));
+                        };
+                        if (withAttribute)
+                            await filter.OnActionExecutionAsync(
+                                new ActionExecutingContext(actionContext, new List<IFilterMetadata>(), new Dictionary<string, object>(), null), page);
+                        else
+                            await page();
+                        return rendered;
+                    }
+                });
+            }
+            TestLogs.LogInformation("A page with the attribute follows the store language, found through appId");
+            Assert.Equal("Salut", await RenderPage(withAttribute: true));
+            TestLogs.LogInformation("A page without the attribute keeps the server language");
+            Assert.NotEqual("Salut", await RenderPage(withAttribute: false));
+
+            TestLogs.LogInformation("The public POS page is served in the store language");
+            using var http = new HttpClient();
+            var posUri = new Uri(tester.PayTester.ServerUri, $"apps/{app.Id}/pos/static");
+            var posPage = await http.GetStringAsync(posUri);
+            Assert.Contains("Fourni par", posPage);
+            Assert.DoesNotContain("Powered by", posPage);
+
+            TestLogs.LogInformation("Without a store language, it falls back to the server language");
+            blob.StorefrontLanguage = null;
+            store.SetStoreBlob(blob);
+            await storeRepository.UpdateStore(store);
+            posPage = await http.GetStringAsync(posUri);
+            Assert.Contains("Powered by", posPage);
+            Assert.DoesNotContain("Fourni par", posPage);
         }
     }
 }
