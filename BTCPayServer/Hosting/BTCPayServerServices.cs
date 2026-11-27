@@ -121,8 +121,8 @@ namespace BTCPayServer.Hosting
             services.AddSingleton<ISwaggerProvider, DefaultSwaggerProvider>();
             services.TryAddSingleton<SocketFactory>();
 
-            services.AddSingleton<Func<HttpClient, ILightningConnectionStringHandler>>(_ =>
-                new CLightningConnectionStringHandler());
+            services.AddSingleton<Func<HttpClient, ILightningConnectionStringHandler>>(client =>
+                new CLightningConnectionStringHandler(client));
             services.AddSingleton<Func<HttpClient, ILightningConnectionStringHandler>>(client =>
                 new EclairConnectionStringHandler(client));
             services.AddSingleton<Func<HttpClient, ILightningConnectionStringHandler>>(client =>
@@ -228,10 +228,9 @@ namespace BTCPayServer.Hosting
                         if (lightning.Length != 0)
                         {
                             string error = null;
-                            ILightningClient lightningClient = null;
                             try
                             {
-                                lightningClient = lightningClientFactoryService.Create(lightning, net);
+                                lightningClientFactoryService.Create(lightning, net);
                             }
                             catch (Exception e)
                             {
@@ -261,13 +260,7 @@ namespace BTCPayServer.Hosting
                             }
                             else
                             {
-                                if (lightningClient.ToString() != lightning)
-                                {
-                                    logs.Configuration.LogWarning(
-                                        $"Setting {net.CryptoCode}.lightning is a deprecated format ({lightning}), it will work now, but please replace it for future versions with '{lightningClient}'");
-                                }
-
-                                options.InternalLightningByCryptoCode.Add(net.CryptoCode, lightningClient);
+                                options.InternalLightningByCryptoCode.Add(net.CryptoCode, lightning);
                             }
                         }
                     }
@@ -480,7 +473,6 @@ namespace BTCPayServer.Hosting
             services.AddSingleton<INotificationHandler, InvoiceEventNotification.Handler>();
             services.AddSingleton<INotificationHandler, PayoutNotification.Handler>();
             services.AddSingleton<INotificationHandler, ExternalPayoutTransactionNotification.Handler>();
-            services.AddSingleton<IHostedService, DbMigrationsHostedService>();
 
             services.TryAddSingleton<ExplorerClientProvider>();
             services.AddSingleton<IExplorerClientProvider, ExplorerClientProvider>(x =>
@@ -787,9 +779,6 @@ namespace BTCPayServer.Hosting
             services.AddRateProvider<LunoRateProvider>();
             services.AddRateProvider<DesiboardRateProvider>();
             services.AddRateProvider<CoinDCXRateProvider>();
-
-            services.AddSingleton<InvoiceBlobMigratorHostedService>();
-            services.AddSingleton<IHostedService, InvoiceBlobMigratorHostedService>(o => o.GetRequiredService<InvoiceBlobMigratorHostedService>());
 
             services.AddSingleton<PaymentRequestsMigratorHostedService>();
             services.AddSingleton<IHostedService, PaymentRequestsMigratorHostedService>(o => o.GetRequiredService<PaymentRequestsMigratorHostedService>());

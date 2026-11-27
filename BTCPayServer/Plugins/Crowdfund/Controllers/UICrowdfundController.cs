@@ -25,6 +25,7 @@ using BTCPayServer.Services.Apps;
 using BTCPayServer.Services.Invoices;
 using BTCPayServer.Services.Rates;
 using BTCPayServer.Services.Stores;
+using BTCPayServer.Storage.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
@@ -46,7 +47,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
         EventAggregator eventAggregator,
         UriResolver uriResolver,
         StoreRepository storeRepository,
-        IFileService fileService,
+        FileService fileService,
         UIInvoiceController invoiceController,
         FormDataService formDataService,
         IStringLocalizer stringLocalizer,
@@ -393,7 +394,6 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
                 EnforceTargetAmount = settings.EnforceTargetAmount,
                 StartDate = settings.StartDate,
                 HtmlMetaTags= settings.HtmlMetaTags,
-                Language = settings.HtmlLang,
                 TargetCurrency = settings.TargetCurrency,
                 MainImageUrl = settings.MainImageUrl == null ? null : await uriResolver.Resolve(Request.GetAbsoluteRootUri(), settings.MainImageUrl),
                 Description = settings.Description,
@@ -536,7 +536,6 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
                 StartDate = vm.StartDate?.ToUniversalTime(),
                 TargetCurrency = vm.TargetCurrency,
                 HtmlMetaTags= safe.RawMeta(vm.HtmlMetaTags, out wasHtmlModified),
-                HtmlLang = vm.Language,
                 Description = vm.Description,
                 EndDate = vm.EndDate?.ToUniversalTime(),
                 TargetAmount = vm.TargetAmount,

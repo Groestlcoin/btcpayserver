@@ -19,6 +19,7 @@ using System.Threading;
 using BTCPayServer.Events;
 using BTCPayServer.Hosting;
 using BTCPayServer.Services;
+using Xunit;
 
 namespace BTCPayServer.Tests
 {
@@ -81,7 +82,9 @@ namespace BTCPayServer.Tests
                 // since in dev we already can have some users / stores registered, while on CI database is being initalized
                 // for the first time and first registered user gets admin status by default
                 Postgres = GetEnvironment("TESTS_POSTGRES", DefaultConnectionString),
-                ExplorerPostgres = !noDefaultNode ? GetEnvironment("TESTS_EXPLORER_POSTGRES", "User ID=postgres;Include Error Detail=true;Host=127.0.0.1;Port=39372;Database=nbxplorer") : null
+                ExplorerPostgres = !noDefaultNode ? GetEnvironment("TESTS_EXPLORER_POSTGRES", "User ID=postgres;Include Error Detail=true;Host=127.0.0.1;Port=39372;Database=nbxplorer") : null,
+                // Stores send their emails to Mailpit.
+                SSRFExceptions = $"{MailPitSettings.Hostname}:{MailPitSettings.SmtpPort}"
             };
             if (newDb)
             {
@@ -152,7 +155,7 @@ namespace BTCPayServer.Tests
             else if (connectionType == LightningTestImplementation.LND)
             {
                 if (isMerchant)
-                    connectionString = $"type=lnd-rest;server={MerchantLnd.Swagger.BaseUrl};allowinsecure=true";
+                    connectionString = $"type=lnd-rest;server={MerchantLnd.Swagger.BaseUrl}";
                 else
                     throw new NotSupportedException();
             }
@@ -204,6 +207,28 @@ namespace BTCPayServer.Tests
             var bolt11 = invoice.CryptoInfo.Where(o => o.PaymentUrls?.BOLT11 != null).First().PaymentUrls.BOLT11;
             bolt11 = bolt11.Replace("lightning:", "", StringComparison.OrdinalIgnoreCase);
             return await CustomerLightningD.Pay(bolt11);
+        }
+
+        public async Task AssertLightningPaymentFails(string bolt11)
+        {
+            bolt11 = bolt11.Replace("lightning:", "", StringComparison.OrdinalIgnoreCase);
+            var res = await CustomerLightningD.Pay(bolt11);
+            if (res.Result == PayResult.Unknown)
+            {
+                // xpay can report the rejection before listpays records the final failure.
+                // Observe the existing payment rather than trying to pay the invoice again.
+                var paymentHash = BOLT11PaymentRequest.Parse(bolt11, ExplorerNode.Network).PaymentHash.ToString();
+                await TestUtils.EventuallyAsync(async () =>
+                {
+                    var payment = await CustomerLightningD.GetPayment(paymentHash);
+                    Assert.NotNull(payment);
+                    Assert.Equal(LightningPaymentStatus.Failed, payment.Status);
+                }, 5000);
+            }
+            else
+            {
+                Assert.Equal(PayResult.Error, res.Result);
+            }
         }
 
         public async Task<T> WaitForEvent<T>(Func<Task> action, Func<T, bool> correctEvent = null)

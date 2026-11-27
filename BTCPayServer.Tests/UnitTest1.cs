@@ -46,9 +46,7 @@ using BTCPayServer.Services.Apps;
 using BTCPayServer.Services.Invoices;
 using BTCPayServer.Services.Labels;
 using BTCPayServer.Services.Notifications;
-using BTCPayServer.Storage.Models;
-using BTCPayServer.Storage.Services.Providers.FileSystemStorage.Configuration;
-using BTCPayServer.Storage.ViewModels;
+using BTCPayServer.Storage.Services;
 using Fido2NetLib;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -2197,171 +2195,6 @@ namespace BTCPayServer.Tests
 
         [Fact(Timeout = LongRunningTestTimeout)]
         [Trait("Integration", "Integration")]
-        public async Task CanMigrateFileIds()
-        {
-            using var tester = CreateServerTester(newDb: true);
-            tester.DeleteStore = false;
-            await tester.StartAsync();
-
-            var user = tester.NewAccount();
-            await user.GrantAccessAsync();
-
-            using (var ctx = tester.PayTester.GetService<ApplicationDbContextFactory>().CreateContext())
-            {
-                var storeConfig = """
-                    {
-                        "spread": 0.0,
-                        "cssFileId": "2a51c49a-9d54-4013-80a2-3f6e69d08523",
-                        "logoFileId": "8f890691-87f9-4c65-80e5-3b7ffaa3551f",
-                        "soundFileId": "62bc4757-b92b-4a3b-a8ab-0e9b693d6a29",
-                        "networkFeeMode": "MultiplePaymentsOnly",
-                        "defaultCurrency": "USD",
-                        "showStoreHeader": true,
-                        "celebratePayment": true,
-                        "paymentTolerance": 0.0,
-                        "invoiceExpiration": 15,
-                        "preferredExchange": "kraken",
-                        "showRecommendedFee": true,
-                        "monitoringExpiration": 1440,
-                        "showPayInWalletButton": true,
-                        "displayExpirationTimer": 5,
-                        "excludedPaymentMethods": null,
-                        "recommendedFeeBlockTarget": 1
-                    }
-                    """;
-                var serverConfig = """
-                    {
-                        "CssUri": null,
-                        "FirstRun": false,
-                        "LogoFileId": "ce71d90a-dd90-40a3-b1f0-96d00c9abb52",
-                        "CustomTheme": true,
-                        "CustomThemeCssUri": null,
-                        "CustomThemeFileId": "9b00f4ed-914b-437b-abd2-9a90c1b22c34",
-                        "CustomThemeExtension": 0
-                    }
-                    """;
-                await ctx.Database.GetDbConnection().ExecuteAsync("""
-                    UPDATE "Stores" SET "StoreBlob"=@storeConfig::JSONB WHERE "Id"=@storeId;
-                    """, new { storeId = user.StoreId, storeConfig });
-                await ctx.Database.GetDbConnection().ExecuteAsync("""
-                    UPDATE "Settings" SET "Value"=@serverConfig::JSONB WHERE "Id"='BTCPayServer.Services.ThemeSettings';
-                    """, new { serverConfig });
-                await ctx.Database.GetDbConnection().ExecuteAsync("""
-                    INSERT INTO "Files" VALUES (@id, @fileName, @id || '-' || @fileName, NOW(), @userId);
-                    """,
-                    new[]
-                    {
-                        new { id = "2a51c49a-9d54-4013-80a2-3f6e69d08523", fileName = "store.css", userId = user.UserId },
-                        new { id = "8f890691-87f9-4c65-80e5-3b7ffaa3551f", fileName = "store.png", userId = user.UserId },
-                        new { id = "ce71d90a-dd90-40a3-b1f0-96d00c9abb52", fileName = "admin.png", userId = user.UserId },
-                        new { id = "9b00f4ed-914b-437b-abd2-9a90c1b22c34", fileName = "admin.css", userId = user.UserId },
-                        new { id = "62bc4757-b92b-4a3b-a8ab-0e9b693d6a29", fileName = "store.mp3", userId = user.UserId },
-                    });
-                await ctx.Database.GetDbConnection().ExecuteAsync("""
-                    DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId"='20240508015052_fileid'
-                    """);
-                await ctx.Database.MigrateAsync();
-                ((MemoryCache)tester.PayTester.GetService<IMemoryCache>()).Clear();
-            }
-
-            var controller = tester.PayTester.GetController<UIStoresController>(user.UserId, user.StoreId);
-            var vm = await controller.GeneralSettings(user.StoreId).AssertViewModelAsync<GeneralSettingsViewModel>();
-            Assert.Equal(tester.PayTester.ServerUriWithIP + "LocalStorage/8f890691-87f9-4c65-80e5-3b7ffaa3551f-store.png", vm.LogoUrl);
-            Assert.Equal(tester.PayTester.ServerUriWithIP + "LocalStorage/2a51c49a-9d54-4013-80a2-3f6e69d08523-store.css", vm.CssUrl);
-
-            var vm2 = await controller.CheckoutAppearance().AssertViewModelAsync<CheckoutAppearanceViewModel>();
-            Assert.Equal(tester.PayTester.ServerUriWithIP + "LocalStorage/62bc4757-b92b-4a3b-a8ab-0e9b693d6a29-store.mp3", vm2.PaymentSoundUrl);
-
-            var serverController = tester.PayTester.GetController<UIServerController>();
-            var branding = await serverController.Branding().AssertViewModelAsync<BrandingViewModel>();
-
-            Assert.Equal(tester.PayTester.ServerUriWithIP + "LocalStorage/ce71d90a-dd90-40a3-b1f0-96d00c9abb52-admin.png", branding.LogoUrl);
-            Assert.Equal(tester.PayTester.ServerUriWithIP + "LocalStorage/9b00f4ed-914b-437b-abd2-9a90c1b22c34-admin.css", branding.CustomThemeCssUrl);
-        }
-
-        [Fact(Timeout = LongRunningTestTimeout)]
-        [Trait("Integration", "Integration")]
-        [Obsolete]
-        public async Task CanDoLabelMigrations()
-        {
-            using var tester = CreateServerTester(newDb: true);
-            await tester.StartAsync();
-            var dbf = tester.PayTester.GetService<ApplicationDbContextFactory>();
-            int walletCount = 1000;
-            var wallet = "walletttttttttttttttttttttttttttt";
-            using (var db = dbf.CreateContext())
-            {
-                for (int i = 0; i < walletCount; i++)
-                {
-                    db.Wallets.Add(new WalletData { Id = $"S-{wallet}{i}-BTC" });
-                    foreach (var (label, color) in new[] { ("label1", "black"), ("payout", "green") })
-                    {
-                        db.WalletObjects.Add(new WalletObjectData
-                        {
-                            WalletId = $"S-{wallet}{i}-BTC",
-                            Type = WalletObjectData.Types.Label,
-                            Id = label,
-                            Data = new JObject { ["color"] = color }.ToString()
-                        });
-                    }
-                }
-                await db.SaveChangesAsync();
-            }
-            uint256 firstTxId = null;
-            using (var db = dbf.CreateContext())
-            {
-                int transactionCount = 10_000;
-                for (int i = 0; i < transactionCount; i++)
-                {
-                    var txId = RandomUtils.GetUInt256();
-                    var wt = new WalletTransactionData()
-                    {
-                        WalletDataId = $"S-{wallet}{i % walletCount}-BTC",
-                        TransactionId = txId.ToString(),
-                    };
-                    firstTxId ??= txId;
-                    if (i != 10)
-                        wt.Blob = ZipUtils.Zip("{\"Comment\":\"test\"}");
-                    if (i % 1240 != 0)
-                    {
-                        wt.Labels = "[{\"type\":\"raw\", \"text\":\"label1\"}]";
-                    }
-                    else if (i == 0)
-                    {
-                        wt.Labels = "[{\"type\":\"raw\", \"text\":\"label1\"},{\"type\":\"raw\", \"text\":\"labelo" + i + "\"}, " +
-                            "{\"type\":\"payout\", \"text\":\"payout\", \"pullPaymentPayouts\":{\"pp1\":[\"p1\",\"p2\"],\"pp2\":[\"p3\"]}}]";
-                    }
-                    else
-                    {
-                        wt.Labels = "[{\"type\":\"raw\", \"text\":\"label1\"},{\"type\":\"raw\", \"text\":\"labelo" + i + "\"}]";
-                    }
-                    db.WalletTransactions.Add(wt);
-                }
-                await db.SaveChangesAsync();
-            }
-            await tester.RestartMigration();
-            var migrator = tester.PayTester.GetService<IEnumerable<IHostedService>>().OfType<DbMigrationsHostedService>().First();
-            await migrator.MigratedTransactionLabels(0);
-
-            var walletRepo = tester.PayTester.GetService<WalletRepository>();
-            var wi1 = await walletRepo.GetWalletLabels(new WalletId($"{wallet}0", "BTC"));
-            Assert.Equal(3, wi1.Length);
-            Assert.Contains(wi1, o => o.Label == "label1" && o.Color == "black");
-            Assert.Contains(wi1, o => o.Label == "labelo0" && o.Color == "#000");
-            Assert.Contains(wi1, o => o.Label == "payout" && o.Color == "green");
-
-            var txInfo = await walletRepo.GetWalletTransactionsInfo(new WalletId($"{wallet}0", "BTC"), new[] { firstTxId.ToString() });
-            Assert.Equal("test", txInfo.Values.First().Comment);
-            // Should have the 2 raw labels, and one legacy label for payouts
-            Assert.Equal(3, txInfo.Values.First().LegacyLabels.Count);
-            var payoutLabel = txInfo.Values.First().LegacyLabels.Select(l => l.Value).OfType<PayoutLabel>().First();
-            Assert.Equal(2, payoutLabel.PullPaymentPayouts.Count);
-            Assert.Equal(2, payoutLabel.PullPaymentPayouts["pp1"].Count);
-            Assert.Single(payoutLabel.PullPaymentPayouts["pp2"]);
-        }
-
-        [Fact(Timeout = LongRunningTestTimeout)]
-        [Trait("Integration", "Integration")]
         public async Task CreateStoreDoesNotTrustCanEditPreferredExchange()
         {
             using var tester = CreateServerTester(newDb: true);
@@ -2715,177 +2548,118 @@ namespace BTCPayServer.Tests
 
 
 
-        [Fact(Timeout = LongRunningTestTimeout)]
-        [Trait("Integration", "Integration")]
-        public async Task CanDoInvoiceMigrations()
-        {
-            using var tester = CreateServerTester(newDb: true);
-            await tester.StartAsync();
-
-            var acc = tester.NewAccount();
-            await acc.GrantAccessAsync(true);
-            await acc.CreateStoreAsync();
-            await acc.RegisterDerivationSchemeAsync("BTC");
-            var handlers = tester.PayTester.GetService<PaymentMethodHandlerDictionary>();
-
-            await acc.ImportOldInvoices();
-
-            var dbContext = tester.PayTester.GetService<ApplicationDbContextFactory>().CreateContext();
-            var invoiceMigrator = tester.PayTester.GetService<InvoiceBlobMigratorHostedService>();
-            invoiceMigrator.BatchSize = 2;
-            await invoiceMigrator.ResetMigration();
-            await invoiceMigrator.StartAsync(default);
-            tester.DeleteStore = false;
-            await TestUtils.EventuallyAsync(async () =>
-            {
-                var invoices = await dbContext.Invoices.AsNoTracking().ToListAsync();
-                foreach (var invoice in invoices)
-                {
-                    Assert.NotNull(invoice.Currency);
-                    Assert.NotNull(invoice.Amount);
-                    Assert.NotNull(invoice.Blob2);
-                }
-                Assert.True(await invoiceMigrator.IsComplete());
-            });
-            var invoiceRepo = tester.PayTester.GetService<InvoiceRepository>();
-            var invoice = await invoiceRepo.GetInvoice("Q7RqoHLngK9svM4MgRyi9y");
-#pragma warning disable CS0618 // Type or member is obsolete
-            var p = invoice.Payments.First(p => p.Id == "26c879f3d27a894a62f8730c84205ac9dec38b7bbc0a11ccc0c196d1259b25aa-1");
-#pragma warning restore CS0618 // Type or member is obsolete
-            var details = p.GetDetails<BitcoinLikePaymentData>(handlers.GetBitcoinHandler("BTC"));
-            Assert.Equal("6f0279e9ed041c3d710a9f57d0c02928416460c4b722ae3457a11eec381c526d", details.AssetId.ToString());
-        }
-
         [Fact(Timeout = TestUtils.TestTimeout)]
         [Trait("Integration", "Integration")]
-        public async Task CanInitializeStorageOnFirstRun()
+        public async Task CanViewFiles()
         {
             using var tester = CreateServerTester(newDb: true);
-            await tester.StartAsync();
-            var settings = tester.PayTester.GetService<SettingsRepository>();
-            var storage = await settings.GetSettingAsync<StorageSettings>();
-            Assert.NotNull(storage);
-            Assert.Equal(StorageProvider.FileSystem, storage.Provider);
-            Assert.Equal(JObject.FromObject(new FileSystemStorageConfiguration()), storage.Configuration);
-
-            storage = new StorageSettings
-            {
-                Provider = StorageProvider.AmazonS3,
-                Configuration = new JObject { ["BucketName"] = "existing-bucket" }
-            };
-            await settings.UpdateSetting(storage);
-            await settings.UpdateSetting<MigrationSettings>(null, SettingsRepository.KeyNameByType(typeof(MigrationSettings)));
-            await tester.PayTester.RestartStartupTask<MigrationStartupTask>();
-            var existingStorage = await settings.GetSettingAsync<StorageSettings>();
-            Assert.Equal(StorageProvider.AmazonS3, existingStorage.Provider);
-            Assert.Equal(storage.Configuration, existingStorage.Configuration);
-        }
-
-        [Fact(Timeout = TestUtils.TestTimeout)]
-        [Trait("Integration", "Integration")]
-        public async Task CanConfigureStorage()
-        {
-            using var tester = CreateServerTester();
             await tester.StartAsync();
             var user = tester.NewAccount();
             user.GrantAccess();
             var controller = tester.PayTester.GetController<UIServerController>(user.UserId, user.StoreId);
-
-
-            //Once we select a provider, redirect to its view
-            var localResult = Assert
-                .IsType<RedirectToActionResult>(controller.Storage(new StorageSettings()
-                {
-                    Provider = StorageProvider.FileSystem
-                }));
-            Assert.Equal(nameof(UIServerController.StorageProvider), localResult.ActionName);
-            Assert.Equal(StorageProvider.FileSystem.ToString(), localResult.RouteValues["provider"]);
-
-
-            var AmazonS3result = Assert
-                .IsType<RedirectToActionResult>(controller.Storage(new StorageSettings()
-                {
-                    Provider = StorageProvider.AmazonS3
-                }));
-            Assert.Equal(nameof(UIServerController.StorageProvider), AmazonS3result.ActionName);
-            Assert.Equal(StorageProvider.AmazonS3.ToString(), AmazonS3result.RouteValues["provider"]);
-
-            var GoogleResult = Assert
-                .IsType<RedirectToActionResult>(controller.Storage(new StorageSettings()
-                {
-                    Provider = StorageProvider.GoogleCloudStorage
-                }));
-            Assert.Equal(nameof(UIServerController.StorageProvider), GoogleResult.ActionName);
-            Assert.Equal(StorageProvider.GoogleCloudStorage.ToString(), GoogleResult.RouteValues["provider"]);
-
-
-            var AzureResult = Assert
-                .IsType<RedirectToActionResult>(controller.Storage(new StorageSettings()
-                {
-                    Provider = StorageProvider.AzureBlobStorage
-                }));
-            Assert.Equal(nameof(UIServerController.StorageProvider), AzureResult.ActionName);
-            Assert.Equal(StorageProvider.AzureBlobStorage.ToString(), AzureResult.RouteValues["provider"]);
-
-            //Cool, we get redirected to the config pages
-            //Let's configure this stuff
-
-            //Let's try and cheat and go to an invalid storage provider config
-            Assert.Equal(nameof(Storage), (Assert
-                .IsType<RedirectToActionResult>(await controller.StorageProvider("I am not a real provider"))
-                .ActionName));
-
-            //ok no more messing around, let's configure this shit.
-            var fileSystemStorageConfiguration = Assert.IsType<FileSystemStorageConfiguration>(Assert
-                .IsType<ViewResult>(await controller.StorageProvider(StorageProvider.FileSystem.ToString()))
-                .Model);
-
-            //local file system does not need config, easy days!
-            Assert.IsType<ViewResult>(
-                await controller.EditFileSystemStorageProvider(fileSystemStorageConfiguration));
-
-            //ok cool, let's see if this got set right
-            var shouldBeRedirectingToLocalStorageConfigPage =
-                Assert.IsType<RedirectToActionResult>(await controller.Storage());
-            Assert.Equal(nameof(StorageProvider), shouldBeRedirectingToLocalStorageConfigPage.ActionName);
-            Assert.Equal(StorageProvider.FileSystem,
-                shouldBeRedirectingToLocalStorageConfigPage.RouteValues["provider"]);
-
-
-            //if we tell the settings page to force, it should allow us to select a new provider
-            Assert.IsType<ChooseStorageViewModel>(Assert.IsType<ViewResult>(await controller.Storage(true)).Model);
-
-            //awesome, now let's see if the files result says we're all set up
             var viewFilesViewModel =
                 Assert.IsType<ViewFilesViewModel>(Assert.IsType<ViewResult>(await controller.Files()).Model);
-            Assert.True(viewFilesViewModel.StorageConfigured);
             Assert.Empty(viewFilesViewModel.Files);
         }
 
         [Fact]
         [Trait("Integration", "Integration")]
-        public async Task CanUseLocalProviderFiles()
+        public async Task CanUseLocalFiles()
         {
-            using var tester = CreateServerTester();
+            using var tester = CreateServerTester(newDb: true);
             await tester.StartAsync();
             var user = tester.NewAccount();
             await user.GrantAccessAsync();
             var controller = tester.PayTester.GetController<UIServerController>(user.UserId, user.StoreId);
 
-            var fileSystemStorageConfiguration = Assert.IsType<FileSystemStorageConfiguration>(Assert
-                .IsType<ViewResult>(await controller.StorageProvider(StorageProvider.FileSystem.ToString()))
-                .Model);
-            Assert.IsType<ViewResult>(
-                await controller.EditFileSystemStorageProvider(fileSystemStorageConfiguration));
-
-            var shouldBeRedirectingToLocalStorageConfigPage =
-                Assert.IsType<RedirectToActionResult>(await controller.Storage());
-            Assert.Equal(nameof(StorageProvider), shouldBeRedirectingToLocalStorageConfigPage.ActionName);
-            Assert.Equal(StorageProvider.FileSystem,
-                shouldBeRedirectingToLocalStorageConfigPage.RouteValues["provider"]);
-
             var fileId = await CanUploadFile(controller);
             await CanRemoveFile(controller, fileId);
+
+            var fileService = tester.PayTester.GetService<FileService>();
+            var repository = tester.PayTester.GetService<StoredFileRepository>();
+            var root = tester.PayTester.GetService<Microsoft.Extensions.Options.IOptions<DataDirectories>>().Value.StorageDir;
+            using var http = new HttpClient();
+            foreach (var deletingAsAdmin in new[] { false, true })
+            {
+                var name = "Photo 日本語 #100%.TXT";
+                var file = await fileService.AddFile(TestUtils.GetFormFile(name, "local content"), user.UserId);
+                var storedFile = await repository.GetFile(file.Id);
+                Assert.Equal(name, storedFile.FileName);
+                Assert.True(Guid.TryParse(storedFile.StorageFileName[..36], out _));
+                Assert.EndsWith("-" + name.ToLowerInvariant(), storedFile.StorageFileName);
+                var path = Path.Combine(root, storedFile.StorageFileName);
+                Assert.Equal("local content", await File.ReadAllTextAsync(path));
+                var url = await fileService.GetFileUrl(tester.PayTester.ServerUri, file.Id);
+                Assert.Equal("local content", await http.GetStringAsync(url));
+                using (var response = await http.GetAsync(url + "?download"))
+                {
+                    Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+                    Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+                }
+                var prefixedUrl = await fileService.GetFileUrl(new Uri("https://example.com/btcpay/"), file.Id);
+                Assert.Equal("https://example.com/btcpay/LocalStorage/" +
+                    Uri.EscapeDataString(storedFile.StorageFileName), prefixedUrl);
+
+                foreach (var invalidUserId in new[] { null, "" })
+                {
+                    await Assert.ThrowsAnyAsync<ArgumentException>(() => fileService.RemoveFile(file.Id, invalidUserId));
+#pragma warning disable CS0618 // Verify that the compatibility adapter also rejects ownership bypasses.
+                    var legacyFileService = tester.PayTester.GetService<IFileService>();
+#pragma warning restore CS0618
+                    await Assert.ThrowsAnyAsync<ArgumentException>(() => legacyFileService.RemoveFile(file.Id, invalidUserId));
+                    Assert.True(File.Exists(path));
+                    Assert.NotNull(await repository.GetFile(file.Id));
+                }
+
+                await fileService.RemoveFile(file.Id, "another-user");
+                Assert.True(File.Exists(path));
+                Assert.NotNull(await repository.GetFile(file.Id));
+                if (deletingAsAdmin)
+                    await fileService.RemoveFileAsAdmin(file.Id);
+                else
+                    await fileService.RemoveFile(file.Id, user.UserId);
+                Assert.False(File.Exists(path));
+                Assert.Null(await repository.GetFile(file.Id));
+
+                // Both deletion paths can clean up a record when the physical file is already gone.
+                file = await fileService.AddFile(TestUtils.GetFormFile(name, "local content"), user.UserId);
+                storedFile = await repository.GetFile(file.Id);
+                File.Delete(Path.Combine(root, storedFile.StorageFileName));
+                if (deletingAsAdmin)
+                    await fileService.RemoveFileAsAdmin(file.Id);
+                else
+                    await fileService.RemoveFile(file.Id, user.UserId);
+                Assert.Null(await repository.GetFile(file.Id));
+            }
+
+            // Reject invalid input before writing files.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fileService.AddFile(new FormFile(Stream.Null, 0, 0, "file", "../outside.txt"), user.UserId));
+
+            // A failed copy must not leave a partial file or a database record.
+            var filesBefore = Directory.GetFiles(root).OrderBy(path => path).ToArray();
+            var failedUpload = new FailingFormFile();
+            var error = await Assert.ThrowsAsync<IOException>(() => fileService.AddFile(failedUpload, user.UserId));
+            Assert.Same(failedUpload.Error, error);
+            Assert.Equal(filesBefore, Directory.GetFiles(root).OrderBy(path => path).ToArray());
+            Assert.Empty(await repository.GetFiles());
+
+            // A failed database insert must not leave the completed file behind either.
+            await Assert.ThrowsAsync<DbUpdateException>(() =>
+                fileService.AddFile(TestUtils.GetFormFile("orphan.txt", "local content"), "nonexistent-user"));
+            Assert.Equal(filesBefore, Directory.GetFiles(root).OrderBy(path => path).ToArray());
+            Assert.Empty(await repository.GetFiles());
+        }
+
+        private class FailingFormFile() : FormFile(Stream.Null, 0, 0, "file", "partial.txt"), IFormFile
+        {
+            public IOException Error { get; } = new IOException("Upload interrupted");
+
+            async Task IFormFile.CopyToAsync(Stream target, CancellationToken cancellationToken)
+            {
+                await target.WriteAsync(Encoding.UTF8.GetBytes("partial content"), cancellationToken);
+                throw Error;
+            }
         }
 
         internal static async Task<string> CanUploadFile(UIServerController controller)
@@ -3041,19 +2815,6 @@ namespace BTCPayServer.Tests
                 .ToDictionary(d => d.Key, r => r.Sum(d => d[countIndex].Value<int>()));
             Assert.Equal(8, itemsCount["green-tea"]);
             Assert.Equal(1, itemsCount["black-tea"]);
-
-            await acc.ImportOldInvoices();
-            var date2018 = new DateTimeOffset(2018, 1, 1, 0, 0, 0, TimeSpan.Zero);
-            report = await GetReport(acc, "Payments", date2018, date2018 + TimeSpan.FromDays(365));
-            var invoiceIdIndex = report.GetIndex("InvoiceId");
-            var invoiceCurrencyAmountIndex = report.GetIndex("InvoiceCurrencyAmount");
-            var rateIndex = report.GetIndex("Rate");
-            var oldPaymentsCount = report.Data.Count(d => d[invoiceIdIndex].Value<string>() == "Q7RqoHLngK9svM4MgRyi9y");
-            Assert.Equal(9, oldPaymentsCount); // 11 payments, but 2 unaccounted
-            Assert.Single(report.Data, d =>
-            d[invoiceIdIndex].Value<string>() == "Q7RqoHLngK9svM4MgRyi9y" &&
-            GetAmount(rateIndex, d) == 6596.35m &&
-            GetAmount(invoiceCurrencyAmountIndex, d) == 1.18m);
 
             var addr = await tester.ExplorerNode.GetNewAddressAsync();
             // Two invoices get refunded

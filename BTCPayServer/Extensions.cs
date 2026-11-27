@@ -258,8 +258,6 @@ namespace BTCPayServer
             return endpoint != null;
         }
 
-        [Obsolete("Use GetServerUri(this ILightningClient client, string connectionString) instead")]
-        public static Uri? GetServerUri(this ILightningClient client) => GetServerUri(client, client.ToString()!);
         public static Uri? GetServerUri(this ILightningClient client, string connectionString)
         {
             if (client is IExtendedLightningClient { ServerUri: { } uri })
@@ -267,9 +265,6 @@ namespace BTCPayServer
             var kv = ExtractValues(connectionString);
             return !kv.TryGetValue("server", out var server) ? null : new Uri(server, UriKind.Absolute);
         }
-
-        [Obsolete("Use GetDisplayName(this ILightningClient client, string connectionString) instead")]
-        public static string GetDisplayName(this ILightningClient client) => GetDisplayName(client, client.ToString()!);
 
         public static string GetDisplayName(this ILightningClient client, string connectionString)
             => client switch
@@ -313,9 +308,6 @@ namespace BTCPayServer
             return values.TryGetValue("type", out var type) && !string.IsNullOrWhiteSpace(type);
         }
 
-        [Obsolete("Use IsSafe(this ILightningClient client, string connectionString) instead")]
-        public static bool IsSafe(this ILightningClient client) => IsSafe(client, client.ToString()!);
-        public static bool IsSafe(this ILightningClient client, string connectionString) => IsSafeLightningConnectionString(connectionString);
         public static bool IsSafeLightningConnectionString(string connectionString)
         {
             var kv = ExtractValues(connectionString);
@@ -656,6 +648,14 @@ namespace BTCPayServer
             if (ip.AddressFamily == AddressFamily.InterNetworkV6)
             {
                 var bytes = ip.GetAddressBytes();
+                // Scope IDs must not make loopback or unspecified addresses appear public.
+                ip = new IPAddress(bytes);
+                // Classify the embedded IPv4 address in the well-known NAT64 prefix.
+                if (bytes is [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, ..])
+                    return IsPublicAddress(new IPAddress(bytes.AsSpan(12)));
+                // The local-use NAT64 prefix can use different IPv4 embedding layouts.
+                if (bytes is [0x00, 0x64, 0xff, 0x9b, 0x00, 0x01, ..])
+                    return false;
                 return !IPAddress.IPv6Any.Equals(ip) &&
                        !IPAddress.IPv6Loopback.Equals(ip) &&
                        !ip.IsIPv6LinkLocal &&
@@ -991,7 +991,7 @@ namespace BTCPayServer
             var defaultSettings = BTCPayDefaultSettings.GetDefaultSettings(networkType);
             dataDirectories.DataDir = configuration["datadir"] ?? defaultSettings.DefaultDataDirectory;
             dataDirectories.PluginDir = configuration["plugindir"] ?? defaultSettings.DefaultPluginDirectory;
-            dataDirectories.StorageDir = Path.Combine(dataDirectories.DataDir, Storage.Services.Providers.FileSystemStorage.FileSystemFileProviderService.LocalStorageDirectoryName);
+            dataDirectories.StorageDir = Path.Combine(dataDirectories.DataDir, Storage.Services.FileService.LocalStorageDirectoryName);
             dataDirectories.TempStorageDir = Path.Combine(dataDirectories.StorageDir, "tmp");
             dataDirectories.TempDir = Path.Combine(dataDirectories.DataDir, "tmp");
             dataDirectories.LangsDir = Path.Combine(dataDirectories.DataDir, "Langs");

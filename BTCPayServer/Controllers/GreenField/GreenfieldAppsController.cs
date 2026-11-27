@@ -16,6 +16,7 @@ using BTCPayServer.Services;
 using BTCPayServer.Services.Apps;
 using BTCPayServer.Services.Rates;
 using BTCPayServer.Services.Stores;
+using BTCPayServer.Storage.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Http;
@@ -34,7 +35,7 @@ namespace BTCPayServer.Controllers.Greenfield
         private readonly UriResolver _uriResolver;
         private readonly StoreRepository _storeRepository;
         private readonly CurrencyNameTable _currencies;
-        private readonly IFileService _fileService;
+        private readonly FileService _fileService;
 
         public Safe Safe { get; }
 
@@ -43,7 +44,7 @@ namespace BTCPayServer.Controllers.Greenfield
             UriResolver uriResolver,
             StoreRepository storeRepository,
             CurrencyNameTable currencies,
-            IFileService fileService,
+            FileService fileService,
             Safe safe
         )
         {
@@ -356,7 +357,6 @@ namespace BTCPayServer.Controllers.Greenfield
                 Sounds = parsedSounds ?? new CrowdfundSettings().Sounds,
                 AnimationColors = parsedColors ?? new CrowdfundSettings().AnimationColors,
                 HtmlMetaTags = request.HtmlMetaTags,
-                HtmlLang  = request.HtmlLang,
                 FormId = request.FormId
             };
         }
@@ -386,7 +386,6 @@ namespace BTCPayServer.Controllers.Greenfield
                 NotificationUrl = request.NotificationUrl,
                 RedirectUrl = request.RedirectUrl,
                 Description = request.Description,
-                HtmlLang = request.HtmlLang,
                 HtmlMetaTags = request.HtmlMetaTags,
                 RedirectAutomatically = request.RedirectAutomatically,
                 FormId = request.FormId
@@ -449,7 +448,6 @@ namespace BTCPayServer.Controllers.Greenfield
                 FormId = settings.FormId,
                 NotificationUrl = settings.NotificationUrl,
                 RedirectUrl = settings.RedirectUrl,
-                HtmlLang = settings.HtmlLang,
                 HtmlMetaTags = settings.HtmlMetaTags,
                 Description = settings.Description,
                 RedirectAutomatically = settings.RedirectAutomatically,
@@ -512,7 +510,6 @@ namespace BTCPayServer.Controllers.Greenfield
                 SortPerksByPopularity = settings.SortPerksByPopularity,
                 Sounds = settings.Sounds,
                 AnimationColors = settings.AnimationColors,
-                HtmlLang = settings.HtmlLang,
                 HtmlMetaTags = settings.HtmlMetaTags,
                 FormId = settings.FormId,
                 Perks = perks
