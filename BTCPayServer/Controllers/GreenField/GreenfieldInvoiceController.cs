@@ -189,7 +189,12 @@ namespace BTCPayServer.Controllers.Greenfield
                 request.AddModelError(invoiceRequest => invoiceRequest.Checkout.RedirectURL,
                     "The redirect URL must be an absolute HTTP or HTTPS URL.", this);
             }
-            if (request.Checkout.PaymentMethods?.Any() is true)
+            if (request.Checkout.PaymentMethods?.Length > 100)
+            {
+                request.AddModelError(invoiceRequest => invoiceRequest.Checkout.PaymentMethods,
+                    "At most 100 payment methods are allowed.", this);
+            }
+            else if (request.Checkout.PaymentMethods?.Any() is true)
             {
                 for (int i = 0; i < request.Checkout.PaymentMethods.Length; i++)
                 {
@@ -208,6 +213,12 @@ namespace BTCPayServer.Controllers.Greenfield
             {
                 request.AddModelError(invoiceRequest => invoiceRequest.Checkout.Expiration,
                     "Expiration time must be at least 30 seconds", this);
+            }
+
+            if (request.Checkout.Monitoring < TimeSpan.Zero)
+            {
+                request.AddModelError(invoiceRequest => invoiceRequest.Checkout.Monitoring,
+                    "Monitoring time must be 0 or more", this);
             }
 
             if (request.Checkout.PaymentTolerance != null &&
@@ -688,6 +699,7 @@ namespace BTCPayServer.Controllers.Greenfield
                 CreatedTime = entity.InvoiceTime,
                 Amount = entity.Price,
                 PaidAmount = Math.Round(entity.PaidAmount.Net, currencyNameTable.GetNumberFormatInfo(entity.Currency)?.CurrencyDecimalDigits ?? 2),
+                Rates = entity.GetInvoiceRates().Rates.ToDictionary(rate => rate.Key.ToString(), rate => rate.Value),
                 Type = entity.Type,
                 Id = entity.Id,
                 CheckoutLink = request is null ? null : linkGenerator.InvoiceCheckoutLink(entity.Id, request.GetRequestBaseUrl()),

@@ -808,6 +808,17 @@
                                 "description": "The actual amount paid by the customer/buyer.",
                                 "example": "5.00"
                             },
+                            "rates": {
+                                "type": "object",
+                                "description": "Exchange rates recorded on the invoice, keyed by BASE_QUOTE currency pair. Each rate is the amount of quote currency per unit of base currency. Pairs that were not recorded are absent.",
+                                "additionalProperties": {
+                                    "type": "string",
+                                    "format": "decimal"
+                                },
+                                "example": {
+                                    "BTC_NOK": "1100000.00"
+                                }
+                            },
                             "currency": {
                                 "type": "string",
                                 "description": "The currency of the invoice",
@@ -1176,6 +1187,7 @@
                         ]
                     },
                     "monitoringMinutes": {
+                        "minimum": 0,
                         "type": "number",
                         "nullable": true,
                         "description": "The number of minutes after an invoice expired after which we are still monitoring for incoming payments. Defaults to the store's settings. (The default store settings is 1440, 1 day)",
@@ -1332,10 +1344,6 @@
                                         "type": "string",
                                         "description": "The key path relative to the account derviation key.",
                                         "example": "0/1"
-                                    },
-                                    "payjoinEnabled": {
-                                        "type": "boolean",
-                                        "description": "If the payjoin feature is enabled for this payment method."
                                     },
                                     "accountDerivation": {
                                         "type": "string",

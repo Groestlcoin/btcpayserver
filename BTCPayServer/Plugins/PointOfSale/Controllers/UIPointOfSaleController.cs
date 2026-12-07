@@ -22,7 +22,6 @@ using BTCPayServer.Forms.Models;
 using BTCPayServer.ModelBinders;
 using BTCPayServer.Models;
 using BTCPayServer.Plugins.PointOfSale.Models;
-using BTCPayServer.Plugins.Translations;
 using BTCPayServer.Security.Greenfield;
 using BTCPayServer.Services;
 using BTCPayServer.Services.Apps;
@@ -60,6 +59,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
             IRateLimitService rateLimitService,
             IAuthorizationService authorizationService,
             HtmlSanitizer htmlSanitizer,
+            RichTextHtmlSanitizer richTextHtmlSanitizer,
             Safe safe)
         {
             _currencies = currencies;
@@ -72,6 +72,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
             _rateLimitService = rateLimitService;
             _authorizationService = authorizationService;
             _htmlSanitizer = htmlSanitizer;
+            _richTextHtmlSanitizer = richTextHtmlSanitizer;
             _safe = safe;
             StringLocalizer = stringLocalizer;
             FormDataService = formDataService;
@@ -87,6 +88,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
         private readonly IRateLimitService _rateLimitService;
         private readonly IAuthorizationService _authorizationService;
         private readonly HtmlSanitizer _htmlSanitizer;
+        private readonly RichTextHtmlSanitizer _richTextHtmlSanitizer;
         private readonly Safe _safe;
         public FormDataService FormDataService { get; }
         public IStringLocalizer StringLocalizer { get; }
@@ -96,7 +98,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
         [HttpGet("/apps/{appId}/pos/{viewType?}")]
         [DomainMappingConstraint(PointOfSaleAppType.AppType)]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> ViewPointOfSale(string appId, PosViewType? viewType = null)
         {
             var app = await _appService.GetApp(appId, PointOfSaleAppType.AppType);
@@ -148,7 +150,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
                 AppId = appId,
                 StoreId = store.Id,
                 HtmlMetaTags= settings.HtmlMetaTags,
-                Description = settings.Description,
+                Description = _richTextHtmlSanitizer.Sanitize(settings.Description ?? ""),
                 NotAvailable = StringLocalizer["Not available in Keypad POS"].Value
             });
         }
@@ -204,7 +206,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
         [EnableCors(CorsPolicies.All)]
         [DomainMappingConstraint(PointOfSaleAppType.AppType)]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> ViewPointOfSale(string appId,
                                                         PosViewType? viewType = null,
                                                         [ModelBinder(typeof(InvariantDecimalModelBinder))] decimal? amount = null,
@@ -395,12 +397,19 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
                     }
                     formResponseJObject = FormDataService.GetValues(form);
 
-                    var invoiceRequest = FormDataService.GenerateInvoiceParametersFromForm(form);
-                    // If the form has an amount field, we compute the difference from the original POS order amount, and add it as a line item
-                    if (invoiceRequest.Amount is not null && originalAmount != invoiceRequest.Amount.Value )
+                    try
                     {
-                        var diff = invoiceRequest.Amount.Value - originalAmount;
-                        order.AddLine(new("", 1, diff, settings.DefaultTaxRate, false));
+                        var invoiceRequest = FormDataService.GenerateInvoiceParametersFromForm(form);
+                        // If the form has an amount field, we compute the difference from the original POS order amount, and add it as a line item
+                        if (invoiceRequest.Amount is not null && originalAmount != invoiceRequest.Amount.Value )
+                        {
+                            var diff = invoiceRequest.Amount.Value - originalAmount;
+                            order.AddLine(new("", 1, diff, settings.DefaultTaxRate, false));
+                        }
+                    }
+                    catch (FormatException e)
+                    {
+                        return Error(StringLocalizer["Could not generate invoice: {0}", e.Message].Value);
                     }
                     break;
             }
@@ -495,7 +504,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
         [HttpPost("/apps/{appId}/pos/form/{viewType?}")]
         [IgnoreAntiforgeryToken]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> POSForm(string appId, PosViewType? viewType = null)
         {
             var app = await _appService.GetApp(appId, PointOfSaleAppType.AppType);
@@ -541,7 +550,7 @@ namespace BTCPayServer.Plugins.PointOfSale.Controllers
         [HttpPost("/apps/{appId}/pos/form/submit/{viewType?}")]
         [IgnoreAntiforgeryToken]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> POSFormSubmit(string appId, FormViewModel viewModel, PosViewType? viewType = null)
         {
             var app = await _appService.GetApp(appId, PointOfSaleAppType.AppType);

@@ -35,10 +35,9 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="NBitcoin" Version="10.0.23" />
-    <PackageReference Include="BIP78.Sender" Version="0.2.5" />
+    <PackageReference Include="NBitcoin" Version="10.0.24" />
     <PackageReference Include="BTCPayServer.Hwi" Version="2.0.6" />
-    <PackageReference Include="BTCPayServer.Lightning.All" Version="1.8.4" />
+    <PackageReference Include="BTCPayServer.Lightning.All" Version="1.8.8" />
     <PackageReference Include="CsvHelper" Version="34.1.0" />
     <PackageReference Include="Fido2" Version="4.3.3" />
     <PackageReference Include="Fido2.AspNet" Version="4.3.3" />
@@ -50,9 +49,9 @@
     <PackageReference Include="NicolasDorier.CommandLine" Version="2.0.0" />
     <PackageReference Include="NicolasDorier.CommandLine.Configuration" Version="2.0.0" />
     <PackageReference Include="NicolasDorier.RateLimits" Version="1.2.3" />
-    <PackageReference Include="Serilog" Version="4.4.0" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
-    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.NewtonsoftJson" Version="10.0.15" />
   </ItemGroup>

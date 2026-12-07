@@ -17,6 +17,7 @@ public class TextTemplate(string template)
     public static TextTemplate CreateUrlTemplate(string template) =>
         new TextTemplate(template)
         {
+            MaxTemplateLength = MaxUrlLength,
             MaxOutputLength = MaxUrlLength,
             NotFoundReplacement = path => $"{{{path}}}",
             ParsingErrorReplacement = path => $"{{{path}}}",
@@ -29,34 +30,57 @@ public class TextTemplate(string template)
 
     public Func<(string Path, string Value), string> Encode { get; set; } = v => v.Value;
     public bool EncodeFallbackReplacements { get; set; } = true;
+    public int? MaxTemplateLength { get; init; }
     public int? MaxOutputLength { get; init; }
 
-    public string Render(JObject model)
+    /// <summary>
+    /// Shares a case-insensitive snapshot across templates. The snapshot is created on the first placeholder lookup.
+    /// </summary>
+    public sealed class TemplateModel(JObject model)
     {
-        model = (JObject)ToLowerCase(model);
-        var result = new StringBuilder(MaxOutputLength is int maxLength
+        private JObject? _lowerCase;
+        internal JObject LowerCase => _lowerCase ??= (JObject)ToLowerCase(model);
+    }
+
+    public string Render(JObject model) => Render(new TemplateModel(model));
+
+    public string Render(TemplateModel model)
+    {
+        TryRender(model, out var result);
+        return result;
+    }
+
+    public bool TryRender(JObject model, out string result) => TryRender(new TemplateModel(model), out result);
+
+    public bool TryRender(TemplateModel model, out string result)
+    {
+        result = string.Empty;
+        if (template.Length > MaxTemplateLength)
+            return false;
+        var builder = new StringBuilder(MaxOutputLength is int maxLength
             ? Math.Min(template.Length, maxLength)
             : template.Length);
         var offset = 0;
         foreach (Match match in _interpolationRegex.Matches(template))
         {
             var literalLength = match.Index - offset;
-            if (ExceedsMaxOutputLength(result.Length, literalLength))
-                return string.Empty;
-            result.Append(template, offset, literalLength);
+            if (ExceedsMaxOutputLength(builder.Length, literalLength))
+                return false;
+            builder.Append(template, offset, literalLength);
 
-            var replacement = RenderMatch(model, match);
-            if (ExceedsMaxOutputLength(result.Length, replacement.Length))
-                return string.Empty;
-            result.Append(replacement);
+            var replacement = RenderMatch(model.LowerCase, match);
+            if (ExceedsMaxOutputLength(builder.Length, replacement.Length))
+                return false;
+            builder.Append(replacement);
             offset = match.Index + match.Length;
         }
 
         var remainingLength = template.Length - offset;
-        if (ExceedsMaxOutputLength(result.Length, remainingLength))
-            return string.Empty;
-        result.Append(template, offset, remainingLength);
-        return result.ToString();
+        if (ExceedsMaxOutputLength(builder.Length, remainingLength))
+            return false;
+        builder.Append(template, offset, remainingLength);
+        result = builder.ToString();
+        return true;
     }
 
     private string RenderMatch(JObject model, Match match)
@@ -153,7 +177,7 @@ public class TextTemplate(string template)
         }
     }
 
-    private JToken ToLowerCase(JToken model)
+    private static JToken ToLowerCase(JToken model)
     {
         if (model is JProperty obj)
             return new JProperty(obj.Name.ToLowerInvariant(), ToLowerCase(obj.Value));

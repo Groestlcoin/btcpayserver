@@ -19,7 +19,6 @@ using BTCPayServer.Forms;
 using BTCPayServer.Forms.Models;
 using BTCPayServer.Models;
 using BTCPayServer.Plugins.Crowdfund.Models;
-using BTCPayServer.Plugins.Translations;
 using BTCPayServer.Services;
 using BTCPayServer.Services.Apps;
 using BTCPayServer.Services.Invoices;
@@ -63,7 +62,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
         [HttpGet("/apps/{appId}/crowdfund")]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
         [DomainMappingConstraint(CrowdfundAppType.AppType)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> ViewCrowdfund(string appId)
         {
             var app = await appService.GetApp(appId, CrowdfundAppType.AppType, true);
@@ -98,7 +97,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
         [IgnoreAntiforgeryToken]
         [EnableCors(CorsPolicies.All)]
         [DomainMappingConstraint(CrowdfundAppType.AppType)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> ContributeToCrowdfund(string appId, ContributeToCrowdfund request, string formResponse = null, CancellationToken cancellationToken = default)
         {
             // Throttled here rather than with a filter, as AppHub.CreateInvoice and CrowdfundFormSubmit call this action directly
@@ -200,10 +199,17 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
                     }
                     formResponseJObject = FormDataService.GetValues(form);
 
-                    var invoiceRequest = FormDataService.GenerateInvoiceParametersFromForm(form);
-                    if (invoiceRequest.Amount is not null)
+                    try
                     {
-                        price = invoiceRequest.Amount.Value;
+                        var invoiceRequest = FormDataService.GenerateInvoiceParametersFromForm(form);
+                        if (invoiceRequest.Amount is not null)
+                        {
+                            price = invoiceRequest.Amount.Value;
+                        }
+                    }
+                    catch (FormatException e)
+                    {
+                        return BadRequest(e.Message);
                     }
                 }
             }
@@ -279,7 +285,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
         [HttpGet("/apps/{appId}/crowdfund/form")]
         [IgnoreAntiforgeryToken]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> CrowdfundForm(string appId, decimal? amount=0, string choiceKey="")
         {
             var app = await appService.GetApp(appId, CrowdfundAppType.AppType);
@@ -319,7 +325,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
         [HttpPost("/apps/{appId}/crowdfund/form/submit")]
         [IgnoreAntiforgeryToken]
         [XFrameOptions(XFrameOptionsAttribute.XFrameOptions.Unset)]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> CrowdfundFormSubmit(string appId, decimal amount, string choiceKey, FormViewModel viewModel)
         {
             var app = await appService.GetApp(appId, CrowdfundAppType.AppType);
@@ -358,7 +364,7 @@ namespace BTCPayServer.Plugins.Crowdfund.Controllers
                     ViewCrowdfundViewModel = appInfo
                 };
 
-                return ContributeToCrowdfund(appId, req, formResponse: FormDataService.GetValues(form).ToString()).Result;
+                return await ContributeToCrowdfund(appId, req, formResponse: FormDataService.GetValues(form).ToString());
             }
 
             viewModel.AspController = nameof(UICrowdfundController).TrimEnd("Controller", StringComparison.InvariantCulture);

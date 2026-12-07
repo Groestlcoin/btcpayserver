@@ -58,6 +58,8 @@ public class LabelService
                 continue;
             if (!transactionInfo.LabelColors.TryGetValue(tag.Type, out var color))
                 continue;
+            if (color is not { Length: 7 } || !ColorPalette.IsValid(color))
+                color = ColorPalette.Default.DeterministicColor(tag.Type);
             var model = new TransactionTagModel
             {
                 Text = tag.Type,
@@ -81,10 +83,6 @@ public class LabelService
 
                 model.Link = _linkGenerator.PayoutLink(transactionInfo.WalletId.ToString(), null,
                     PayoutState.Completed, req.Scheme, req.Host, req.PathBase);
-            }
-            else if (tag.Type == WalletObjectData.Types.Payjoin)
-            {
-                model.Tooltip = "This UTXO was part of a PayJoin transaction.";
             }
             else if (tag.Type == WalletObjectData.Types.Invoice)
             {
@@ -123,27 +121,10 @@ public class LabelService
                 model.Tooltip = $"Received through an app {tag.Id}";
                 model.Link = _linkGenerator.AppLink(tag.Id, req.Scheme, req.Host, req.PathBase);
             }
-            else if (tag.Type == WalletObjectData.Types.PayjoinExposed)
-            {
-
-                if (tag.Id.Length != 0)
-                {
-                    model.Tooltip = $"This UTXO was exposed through a PayJoin proposal for an invoice ({tag.Id})";
-                    model.Link = _linkGenerator.InvoiceLink(tag.Id, req.Scheme, req.Host, req.PathBase);
-                }
-                else
-                {
-                    model.Tooltip = $"This UTXO was exposed through a PayJoin proposal";
-                }
-            }
             else if (tag.Type == WalletObjectData.Types.PullPayment)
             {
                 model.Tooltip = $"Received through a pull payment {tag.Id}";
                 model.Link = _linkGenerator.PullPaymentLink(tag.Id, req.Scheme, req.Host, req.PathBase);
-            }
-            else if (tag.Type == WalletObjectData.Types.Payjoin)
-            {
-                model.Tooltip = $"This UTXO was part of a PayJoin transaction.";
             }
             else
             {
@@ -161,12 +142,17 @@ public class LabelService
             }
         }
         foreach (var label in transactionInfo.LabelColors)
+        {
+            var color = label.Value;
+            if (color is not { Length: 7 } || !ColorPalette.IsValid(color))
+                color = ColorPalette.Default.DeterministicColor(label.Key);
             models.TryAdd(label.Key, new TransactionTagModel
             {
                 Text = label.Key,
-                Color = label.Value,
-                TextColor = ColorPalette.Default.TextColor(label.Value)
+                Color = color,
+                TextColor = ColorPalette.Default.TextColor(color)
             });
+        }
         return models.Values.OrderBy(v => v.Text);
     }
 }

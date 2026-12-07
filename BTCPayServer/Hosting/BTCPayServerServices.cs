@@ -24,7 +24,6 @@ using BTCPayServer.PaymentRequest;
 using BTCPayServer.Payments;
 using BTCPayServer.Payments.Bitcoin;
 using BTCPayServer.Payments.Lightning;
-using BTCPayServer.Payments.PayJoin;
 using BTCPayServer.PayoutProcessors;
 using BTCPayServer.Plugins;
 using BTCPayServer.Rating;
@@ -111,7 +110,6 @@ namespace BTCPayServer.Hosting
             services.AddSingleton<Logs>(logs);
             services.AddSingleton<BTCPayNetworkJsonSerializerSettings>();
 
-            services.AddPayJoinServices();
             services.AddScoped<IScopeProvider, ScopeProvider>();
             services.TryAddSingleton<SettingsRepository>();
             services.TryAddSingleton<ISettingsRepository>(provider => provider.GetService<SettingsRepository>());
@@ -133,7 +131,7 @@ namespace BTCPayServer.Hosting
                 new LndHubConnectionStringHandler(client));
             services.TryAddSingleton<LightningClientFactoryService>();
             services.AddHttpClient(LightningClientFactoryService.NamedClient)
-                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             services.AddHttpClient(LightningClientFactoryService.SafeNamedClient)
                 .UseSSRFProtection()
                 .ConfigurePrimaryHttpMessageHandler((handler, _) =>
@@ -432,6 +430,25 @@ namespace BTCPayServer.Hosting
                 )
                 SELECT COUNT(*) FROM cleaned_api_keys;
                 """);
+            services.AddScheduledDbScript("Expired API Key Cleanup",
+                """
+                WITH deleted_api_keys AS (
+                    DELETE FROM "ApiKeys"
+                    WHERE "Id" IN (
+                        SELECT "Id" FROM "ApiKeys"
+                        WHERE expires_at < @now - INTERVAL '7 days'
+                        ORDER BY expires_at
+                        LIMIT 1000
+                    )
+                    RETURNING "Id"
+                ),
+                deleted_permission_usages AS (
+                    DELETE FROM "ApiKeyPermissionUsages"
+                    WHERE "ApiKeyId" IN (SELECT "Id" FROM deleted_api_keys)
+                    RETURNING 1
+                )
+                SELECT COUNT(*) FROM deleted_api_keys;
+                """);
             services.AddScheduledDbScript("Invoice Cleanup",
                 """
                 WITH useless_invoices AS (
@@ -563,9 +580,16 @@ namespace BTCPayServer.Hosting
                     new PermissionDisplay("Send store emails", "Allows sending emails on behalf of all your stores."),
                     new PermissionDisplay("Send selected stores' emails", "Allows sending emails on behalf of the selected stores.")),
                 new PolicyDefinition(
+                    Policies.CanViewPlugins,
+                    new PermissionDisplay("View plugins", "Allows viewing server plugins, pending changes, and full failure diagnostics, which may contain sensitive server information.")),
+                new PolicyDefinition(
+                    Policies.CanManagePlugins,
+                    new PermissionDisplay("Manage plugins", "Allows installing and managing plugins and restarting BTCPay Server. Plugins execute server-side code with the server's privileges."),
+                    includedPermissions: new[] { Policies.CanViewPlugins }),
+                new PolicyDefinition(
                     Policies.CanModifyServerSettings,
                     new PermissionDisplay("Manage your server", "Grants total control on the server settings of your server."),
-                    includedPermissions: new[] { Policies.CanUseInternalLightningNode, Policies.CanManageUsers }),
+                    includedPermissions: new[] { Policies.CanUseInternalLightningNode, Policies.CanManageUsers, Policies.CanManagePlugins }),
                 new PolicyDefinition(
                     Policies.CanModifyStoreSettings,
                     new PermissionDisplay("Modify your stores", "Allows managing invoices on all your stores and modify their settings."),

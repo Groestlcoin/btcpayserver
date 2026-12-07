@@ -9,8 +9,8 @@ using BTCPayServer.Abstractions.Extensions;
 using BTCPayServer.Abstractions.Models;
 using BTCPayServer.Data;
 using BTCPayServer.Data.Subscriptions;
+using BTCPayServer.Filters;
 using BTCPayServer.Models;
-using BTCPayServer.Plugins.Translations;
 using BTCPayServer.Services;
 using BTCPayServer.Views.UIStoreMembership;
 using Microsoft.AspNetCore.Authorization;
@@ -24,7 +24,7 @@ using static BTCPayServer.Plugins.Subscriptions.SubscriptionHostedService;
 namespace BTCPayServer.Plugins.Subscriptions.Controllers;
 
 [AllowAnonymous]
-[StorefrontRoute]
+[Storefront]
 [Area(SubscriptionsPlugin.Area)]
 [Route("subscriber-portal/{portalSessionId}")]
 public class UISubscriberPortalController(
@@ -160,12 +160,12 @@ public class UISubscriberPortalController(
 
     private string AddInvoiceLink(string desc)
     {
-        var match = _invoiceIdRegex.Match(desc);
-        if (!match.Success)
-            return desc;
-        var invoiceId = match.Groups[1].Value;
-        var link = LinkGenerator.ReceiptLink(invoiceId, Request.GetRequestBaseUrl());
-        return _invoiceIdRegex.Replace(desc, $"(Inv: <a href=\"{link}\">$1</a>)");
+        return _invoiceIdRegex.Replace(desc, match =>
+        {
+            var invoiceId = match.Groups[1].Value;
+            var link = LinkGenerator.ReceiptLink(invoiceId, Request.GetRequestBaseUrl());
+            return $"(Inv: <a href=\"{HtmlEncoder.Default.Encode(link)}\">{invoiceId}</a>)";
+        });
     }
 
     [HttpPost]

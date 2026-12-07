@@ -26,6 +26,7 @@ using BTCPayServer.PayoutProcessors.Lightning;
 using BTCPayServer.Payouts;
 using BTCPayServer.Plugins;
 using BTCPayServer.Plugins.Crowdfund;
+using BTCPayServer.Plugins.Crowdfund.Models;
 using BTCPayServer.Plugins.PointOfSale;
 using BTCPayServer.Services;
 using BTCPayServer.Services.Apps;
@@ -296,6 +297,15 @@ namespace BTCPayServer
             {
                 case CrowdfundAppType.AppType:
                     var cfS = app.GetSettings<CrowdfundSettings>();
+                    if (!cfS.Enabled ||
+                        (cfS.StartDate.HasValue && DateTime.UtcNow < cfS.StartDate) ||
+                        (cfS.EndDate.HasValue && DateTime.UtcNow > cfS.EndDate))
+                        return NotFound("Crowdfund is not currently active");
+                    if (cfS.EnforceTargetAmount &&
+                        await _appService.GetAppType(app.AppType).GetInfo(app) is ViewCrowdfundViewModel info &&
+                        info.Info.PendingProgressPercentage.GetValueOrDefault(0) +
+                        info.Info.ProgressPercentage.GetValueOrDefault(0) >= 100)
+                        return NotFound("Crowdfund is not currently active");
                     currencyCode = cfS.TargetCurrency;
                     items = AppService.Parse(cfS.PerksTemplate, false);
                     break;
@@ -517,8 +527,12 @@ namespace BTCPayServer
             if (!string.Equals(details.PaymentHash?.ToString(), paymentHash, StringComparison.Ordinal))
                 return NotFound(new LNUrlStatusResponse { Status = "ERROR", Reason = "Not found" });
 
-            var settled = invoice.Status == InvoiceStatus.Settled;
-            var preimage = settled ? details.Preimage?.ToString() : null;
+            var payment = invoice.GetPayments(true)
+                .Where(p => p.PaymentMethodId == pmi && p.Status == PaymentStatus.Settled)
+                .Select(p => handler.ParsePaymentDetails(p.Details))
+                .FirstOrDefault(p => string.Equals(p.PaymentHash, paymentHash, StringComparison.Ordinal));
+            var settled = payment is not null;
+            var preimage = payment?.Preimage;
 
             return Ok(new
             {
@@ -711,17 +725,7 @@ namespace BTCPayServer
 
         private void SetLNUrlDescriptionMetadata(Dictionary<string, string> lnUrlMetadata, Data.StoreData store, StoreBlob blob, InvoiceMetadata invoiceMetadata)
         {
-            var template = new TextTemplate(blob.LightningDescriptionTemplate)
-            {
-                NotFoundReplacement = path => $"{{{path}}}",
-                ParsingErrorReplacement = path => $"{{{path}}}"
-            };
-            var invoiceDescription = template.Render(new JObject
-            {
-                ["StoreName"] = store.StoreName,
-                ["ItemDescription"] = invoiceMetadata?.ItemDesc,
-                ["OrderId"] = invoiceMetadata?.OrderId
-            });
+            var invoiceDescription = LightningLikePaymentHandler.RenderDescription(blob.LightningDescriptionTemplate, store.StoreName, invoiceMetadata);
             lnUrlMetadata.Add("text/plain", invoiceDescription);
         }
 
@@ -733,6 +737,8 @@ namespace BTCPayServer
 
             if (lnurlRequest.MaxSendable is null)
                 lnurlRequest.MaxSendable = LightMoney.FromUnit(6.12m, LightMoneyUnit.BTC);
+            if (lnurlRequest.MaxSendable < lnurlRequest.MinSendable)
+                lnurlRequest.MaxSendable = lnurlRequest.MinSendable;
         }
 
         PaymentMethodId GetLNUrlPaymentMethodId(string cryptoCode, Data.StoreData store, out LNURLPaymentMethodConfig lnUrlSettings)

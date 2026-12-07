@@ -120,9 +120,11 @@ namespace BTCPayServer.Tests
         public bool UseLightning { get; set; }
         public bool CheatMode { get; set; } = true;
         public bool DisableRegistration { get; set; } = false;
+        public bool DisableUI { get; set; }
         public bool DisableSSRFProtection { get; set; }
         public string SSRFExceptions { get; set; }
         public string PluginDir { get; set; }
+        public Action<IServiceCollection> ConfigureServices { get; set; }
         public async Task StartAsync()
         {
             _lifetimeToken.ThrowIfCancellationRequested();
@@ -181,6 +183,7 @@ namespace BTCPayServer.Tests
             config.AppendLine($"socksendpoint={SocksEndpoint}");
             config.AppendLine($"debuglog=debug.log");
             config.AppendLine($"nocsp={NoCSP.ToString().ToLowerInvariant()}");
+            config.AppendLine($"disableui={DisableUI.ToString().ToLowerInvariant()}");
             config.AppendLine($"disablessrfprotection={DisableSSRFProtection.ToString().ToLowerInvariant()}");
             if (!string.IsNullOrEmpty(SSRFExceptions))
                 config.AppendLine($"ssrfexceptions={SSRFExceptions}");
@@ -268,6 +271,7 @@ namespace BTCPayServer.Tests
                             }).AddControllersAsServices();
                             services.TryAddSingleton<IFeeProviderFactory>(
                                 new BTCPayServer.Services.Fees.FixedFeeProvider(new FeeRate(100L, 1)));
+                            ConfigureServices?.Invoke(services);
                         });
                 })
                 .UseEnvironment(HostEnvironment)

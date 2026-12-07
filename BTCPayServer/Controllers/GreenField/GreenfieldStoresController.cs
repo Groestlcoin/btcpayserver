@@ -237,7 +237,6 @@ namespace BTCPayServer.Controllers.Greenfield
                 AnyoneCanCreateInvoice = storeBlob.AnyoneCanInvoice,
                 LightningDescriptionTemplate = storeBlob.LightningDescriptionTemplate,
                 PaymentTolerance = storeBlob.PaymentTolerance,
-                PayJoinEnabled = storeBlob.PayJoinEnabled,
                 ShowPayInWalletButton = storeBlob.ShowPayInWalletButton,
                 ShowStoreHeader = storeBlob.ShowStoreHeader,
                 CelebratePayment = storeBlob.CelebratePayment,
@@ -290,7 +289,6 @@ namespace BTCPayServer.Controllers.Greenfield
             blob.AnyoneCanInvoice = restModel.AnyoneCanCreateInvoice.Value;
             blob.LightningDescriptionTemplate = restModel.LightningDescriptionTemplate;
             blob.PaymentTolerance = restModel.PaymentTolerance.Value;
-            blob.PayJoinEnabled = restModel.PayJoinEnabled.Value;
             blob.BrandColor = restModel.BrandColor;
             blob.ApplyBrandColorToBackend = restModel.ApplyBrandColorToBackend.Value;
             blob.LogoUrl = restModel.LogoUrl is null ? null : UnresolvedUri.Create(restModel.LogoUrl);
@@ -325,6 +323,11 @@ namespace BTCPayServer.Controllers.Greenfield
             {
                 return BadRequest();
             }
+
+            if (request.AdditionalTrackedRates?.Count > 100)
+                request.AddModelError(r => r.AdditionalTrackedRates, "At most 100 tracked currencies are allowed.", this);
+            else if (request.AdditionalTrackedRates?.Any(rate => rate?.Length > 16) is true)
+                request.AddModelError(r => r.AdditionalTrackedRates, "Currency codes must not exceed 16 characters.", this);
 
             if (!string.IsNullOrEmpty(request.DefaultPaymentMethod) &&
                 !PaymentMethodId.TryParse(request.DefaultPaymentMethod, out _))

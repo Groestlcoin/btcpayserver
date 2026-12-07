@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Threading.Tasks;
 using BTCPayServer.Abstractions.Extensions;
 using BTCPayServer.Blazor;
 using BTCPayServer.Configuration;
@@ -26,8 +27,10 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Rewrite;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -201,8 +204,12 @@ namespace BTCPayServer.Hosting
             .AddDataAnnotationsLocalization()
             .AddControllersAsServices();
 
+            services.Replace(ServiceDescriptor.Singleton<IJsonHelper, StrictJsonHelper>());
+
+            services.AddSingleton<BlazorConnectionHandler>();
             services.AddServerSideBlazor().AddHubOptions(o =>
             {
+                o.AddFilter<BlazorConnectionHandler>();
                 // PSBT with previous transactions could become
                 // easily too big to get signed without this.
                 o.MaximumReceiveMessageSize = BlazorMaximumReceiveMessageSize;
@@ -283,25 +290,25 @@ namespace BTCPayServer.Hosting
             Logs.Configuration.LogInformation($"Root Path: {options.RootPath}");
             if (options.RootPath.Equals("/", StringComparison.OrdinalIgnoreCase))
             {
-                ConfigureCore(app, env, prov, dataDirectories, rateLimits);
+                ConfigureCore(app, env, prov, dataDirectories, rateLimits, options);
             }
             else
             {
                 app.Map(options.RootPath, appChild =>
                 {
-                    ConfigureCore(appChild, env, prov, dataDirectories, rateLimits);
+                    ConfigureCore(appChild, env, prov, dataDirectories, rateLimits, options);
                 });
             }
         }
-        private void ConfigureCore(IApplicationBuilder app, IWebHostEnvironment env, IServiceProvider prov, IOptions<DataDirectories> dataDirectories, IRateLimitService rateLimits)
+        private void ConfigureCore(IApplicationBuilder app, IWebHostEnvironment env, IServiceProvider prov, IOptions<DataDirectories> dataDirectories, IRateLimitService rateLimits, BTCPayServerOptions options)
         {
             if (env.IsDevelopment())
             {
-                app.UseDeveloperExceptionPage();
+                if (!options.DisableUI)
+                    app.UseDeveloperExceptionPage();
                 rateLimits.SetZone($"zone={ZoneLimits.Login} rate=1000r/min burst=100 nodelay");
                 rateLimits.SetZone($"zone={ZoneLimits.PublicInvoices} rate=1000r/min burst=100 nodelay");
                 rateLimits.SetZone($"zone={ZoneLimits.Register} rate=1000r/min burst=100 nodelay");
-                rateLimits.SetZone($"zone={ZoneLimits.PayJoin} rate=1000r/min burst=100 nodelay");
                 rateLimits.SetZone($"zone={ZoneLimits.ForgotPassword} rate=5r/d burst=3 nodelay");
             }
             else
@@ -309,7 +316,6 @@ namespace BTCPayServer.Hosting
                 rateLimits.SetZone($"zone={ZoneLimits.Login} rate=5r/min burst=3 nodelay");
                 rateLimits.SetZone($"zone={ZoneLimits.PublicInvoices} rate=4r/min burst=10 delay=3");
                 rateLimits.SetZone($"zone={ZoneLimits.Register} rate=2r/min burst=2 nodelay");
-                rateLimits.SetZone($"zone={ZoneLimits.PayJoin} rate=5r/min burst=3 nodelay");
                 rateLimits.SetZone($"zone={ZoneLimits.ForgotPassword} rate=5r/d burst=5 nodelay");
             }
 
@@ -318,10 +324,6 @@ namespace BTCPayServer.Hosting
             var rewriteOptions = new RewriteOptions();
             rewriteOptions.AddRewrite("_blazor/(negotiate|initializers|disconnect)$", "/_blazor/$1", skipRemainingRules: true);
             rewriteOptions.AddRewrite("_blazor$", "/_blazor", skipRemainingRules: true);
-
-            // A rewrite rule to support the old API
-            rewriteOptions.AddRewrite("api/v1/stores/([^/]+)/payment-methods/[Oo]n[Cc]hain/([^/]+)/(preview|generate)", "/api/v1/stores/$1/payment-methods/$2-CHAIN/wallet/$3", skipRemainingRules: true);
-            rewriteOptions.AddRewrite("api/v1/stores/([^/]+)/payment-methods/[Oo]n[Cc]hain/([^/]+)(.*)", "/api/v1/stores/$1/payment-methods/$2-CHAIN$3", skipRemainingRules: true);
             app.UseRewriter(rewriteOptions);
 
             app.UseHeadersOverride();
@@ -334,9 +336,19 @@ namespace BTCPayServer.Hosting
             forwardingOptions.ForwardedHeaders = ForwardedHeaders.All;
             app.UseForwardedHeaders(forwardingOptions);
 
-            app.UseStatusCodePagesWithReExecute("/errors/{0}");
-
-            app.UseExceptionHandler("/errors/500");
+            if (options.DisableUI)
+            {
+                app.UseExceptionHandler(errorApp => errorApp.Run(context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                    return Task.CompletedTask;
+                }));
+            }
+            else
+            {
+                app.UseStatusCodePagesWithReExecute("/errors/{0}");
+                app.UseExceptionHandler("/errors/500");
+            }
             app.UsePayServer();
             app.UseRouting();
             app.UseCors(CorsPolicies.All);
@@ -360,11 +372,22 @@ namespace BTCPayServer.Hosting
             }
 
             app.UseFileStorage(dataDirectories);
+            if (options.DisableUI)
+                app.UseMiddleware<DisableUIMiddleware>();
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseMiddleware<UserLanguageMiddleware>();
             app.UseSession();
 
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments("/_blazor") && context.Request.IsCrossOrigin())
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+                await next(context);
+            });
             app.UseWebSockets();
 
             app.UseCookiePolicy(new CookiePolicyOptions()
@@ -377,8 +400,11 @@ namespace BTCPayServer.Hosting
             {
                 AppHub.Register(endpoints);
                 PaymentRequestHub.Register(endpoints);
-                endpoints.MapBlazorHub().RequireAuthorization();
-                endpoints.MapRazorPages();
+                if (!options.DisableUI)
+                {
+                    endpoints.MapBlazorHub().RequireAuthorization();
+                    endpoints.MapRazorPages();
+                }
                 endpoints.MapControllers();
                 endpoints.MapControllerRoute("default", "{controller:validate=UIHome}/{action:lowercase=Index}/{id?}");
             });

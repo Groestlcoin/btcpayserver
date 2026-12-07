@@ -11,6 +11,11 @@ outgoing payment workflows without holding funds as a payment intermediary.
 A person's identity on one BTCPay Server instance, with permissions to access
 stores and server features.
 
+**API key**:
+A credential that lets an application act on behalf of an account within granted
+permissions, optionally limited by an expiration or restrictions on the request
+paths and HTTP methods it may use.
+
 **Store**:
 The payment, checkout, exchange-rate, user-access, and integration settings for
 a business or project.
@@ -20,6 +25,10 @@ The person or organization operating a store to receive payments.
 
 **Customer**:
 A person or organization buying from, donating to, or otherwise paying a store.
+
+**Storefront**:
+The customer- or recipient-facing experience for interacting with a store's
+payment flows, distinct from account, store, and server administration.
 
 **Wallet**:
 A store's source of receiving addresses and transaction history.
@@ -128,3 +137,32 @@ subscriber's balance.
 **Subscriber portal**:
 The customer-facing area for reviewing and managing a subscriber's plan, credits,
 and invoices.
+
+### Plugins
+
+**Plugin**:
+An extension that adds features to a BTCPay Server instance.
+
+**System plugin**:
+A plugin bundled with BTCPay Server as part of the server itself, rather than
+managed as a separately installed extension.
+
+**Plugin catalog**:
+A directory of available plugins and their published versions, used to discover
+plugins and obtain installation packages.
+[Plugin Builder](https://plugin-builder.btcpayserver.org/) is a plugin catalog.
+
+### Localization
+
+**Translation dictionary**:
+A named collection of translations that can be selected as the language for
+a server, account, or store.
+
+**Language pack**:
+A translation dictionary distributed with translations and language information
+maintained outside the server, separate from its server-local corrections.
+
+**Translation override**:
+A server-local set of translation corrections and additions belonging to one
+dictionary, taking precedence wherever that dictionary is selected.
+It is not a separately selectable dictionary.

@@ -263,6 +263,20 @@ namespace BTCPayServer.Tests
             CanParseDecimalsCore("{\"qty\": \"6.1e-7\"}", 6.1e-7m);
         }
 
+        [Theory]
+        [InlineData("https://lnd:secret@lnd.example.com:8080/", "https://***@lnd.example.com:8080/")]
+        [InlineData("https://bob@host.example.com/path/bob", "https://***@host.example.com/path/bob")]
+        [InlineData("https://user:p%C3%A9ss@host.example.com/x?q=user", "https://***@host.example.com/x?q=user")]
+        [InlineData("https://host.example.com/path/bob", "https://host.example.com/path/bob")]
+        public void CanRemoveUserInfo(string uri, string expected)
+        {
+            var actual = new Uri(uri).RemoveUserInfo();
+            Assert.Equal(expected, actual);
+            Assert.DoesNotContain("secret", actual);
+            Assert.DoesNotContain("p%C3%A9ss", actual);
+            Assert.DoesNotContain("péss", actual);
+        }
+
         [Fact]
         public void CanInterpolateOrBound()
         {
@@ -914,7 +928,7 @@ namespace BTCPayServer.Tests
         public void CanKeepHotWalletOnConfigUpdate()
         {
             var network = CreateNetworkProvider(ChainName.Regtest).GetNetwork<BTCPayNetwork>("BTC");
-            var handler = new BitcoinLikePaymentHandler(BTC, null, network, null, null, null, null, null);
+            var handler = new BitcoinLikePaymentHandler(BTC, null, network, null, null, null, null);
             DerivationSchemeSettings HotWallet(string xpub) =>
                 new(network.GetDerivationSchemeParser().Parse(xpub), network) { IsHotWallet = true };
             string NewXpub() => new ExtKey().Neuter().GetWif(network.NBitcoinNetwork).ToString();
@@ -1117,27 +1131,6 @@ namespace BTCPayServer.Tests
         }
 
         [Fact]
-        public void DeterministicUTXOSorter()
-        {
-            UTXO CreateRandomUTXO()
-            {
-                return new UTXO() { Outpoint = new OutPoint(RandomUtils.GetUInt256(), RandomUtils.GetUInt32() % 0xff) };
-            }
-            var comparer = Payments.PayJoin.PayJoinEndpointController.UTXODeterministicComparer.Instance;
-            var utxos = Enumerable.Range(0, 100).Select(_ => CreateRandomUTXO()).ToArray();
-            Array.Sort(utxos, comparer);
-            var utxo53 = utxos[53];
-            Array.Sort(utxos, comparer);
-            Assert.Equal(utxo53, utxos[53]);
-            var utxo54 = utxos[54];
-            var utxo52 = utxos[52];
-            utxos = utxos.Where((_, i) => i != 53).ToArray();
-            Array.Sort(utxos, comparer);
-            Assert.Equal(utxo52, utxos[52]);
-            Assert.Equal(utxo54, utxos[53]);
-        }
-
-        [Fact]
         public void ResourceTrackerTest()
         {
             var tracker = new ResourceTracker<string>();
@@ -1324,6 +1317,15 @@ namespace BTCPayServer.Tests
             var networkProvider = CreateNetworkProvider(ChainName.Regtest);
             var parser = new DerivationSchemeParser(networkProvider.BTC);
             var scheme = parser.ParseOD(policy);
+            var exported = parser.GetOutputDescriptor(scheme);
+            Assert.NotNull(exported);
+            Assert.Contains("/**", exported);
+            Assert.Equal(8, exported.Split('#')[1].Length);
+            var exportedScript = Miniscript.Parse(exported, new MiniscriptParsingSettings(networkProvider.BTC.NBitcoinNetwork)
+            {
+                Dialect = MiniscriptDialect.BIP388,
+                AllowedParameters = ParameterTypeFlags.None
+            });
             var script = Miniscript.Parse(policy, new MiniscriptParsingSettings(networkProvider.BTC.NBitcoinNetwork)
             {
                 Dialect = MiniscriptDialect.BIP388,
@@ -1338,7 +1340,108 @@ namespace BTCPayServer.Tests
                 Assert.Equal(expectedScripts.RedeemScript, actual.Redeem);
                 if (i == 0)
                     Assert.Equal(expectedAddress, expectedScripts.ScriptPubKey.GetDestinationAddress(networkProvider.BTC.NBitcoinNetwork)!.ToString());
+                foreach (var (feature, intent) in new[]
+                         {
+                             (DerivationFeature.Deposit, AddressIntent.Deposit),
+                             (DerivationFeature.Change, AddressIntent.Change)
+                         })
+                {
+                    var exportedScripts = exportedScript.Derive(intent, i).Miniscript.ToScripts();
+                    var original = scheme.AccountDerivation.GetLineFor(feature).Derive((uint)i);
+                    Assert.Equal(original.ScriptPubKey, exportedScripts.ScriptPubKey);
+                    Assert.Equal(original.Redeem, exportedScripts.RedeemScript);
+                }
             }
+        }
+
+        [Fact]
+        public void DescriptorExportPreservesPolicyBackedWallets()
+        {
+            var network = CreateNetworkProvider().BTC;
+            var parser = network.GetDerivationSchemeParser();
+            var key = new ExtKey().Neuter().GetWif(network.NBitcoinNetwork);
+            var policy = $"wsh(and_v(v:pk([aaaaaaaa/84h/1h/0h]{key}/**),older(144)))";
+            var settings = parser.ParseOD(policy);
+            Assert.IsType<PolicyDerivationStrategy>(settings.AccountDerivation);
+            var expected = settings.AccountDerivation.ToString();
+            Assert.Equal(expected, parser.GetOutputDescriptor(settings));
+            // Saved metadata must not rewrite the origins embedded in the policy.
+            settings.AccountKeySettings[0].RootFingerprint = HDFingerprint.Parse("12345678");
+            settings.AccountKeySettings[0].AccountKeyPath = new KeyPath("48'/1'/7'");
+            Assert.Equal(expected, parser.GetOutputDescriptor(settings));
+        }
+
+        [Fact]
+        public void DescriptorExportRequiresCompleteMatchingOrigins()
+        {
+            var network = CreateNetworkProvider().BTC;
+            var parser = network.GetDerivationSchemeParser();
+            var key = new ExtKey().Neuter();
+            var settings = new DerivationSchemeSettings(
+                network.NBXplorerNetwork.DerivationStrategyFactory.CreateDirectDerivationStrategy(key), network);
+            Assert.Null(parser.GetOutputDescriptor(settings));
+            settings.AccountKeySettings[0].RootFingerprint = HDFingerprint.Parse("12345678");
+            Assert.Null(parser.GetOutputDescriptor(settings));
+            settings.AccountKeySettings[0].AccountKeyPath = KeyPath.Empty;
+            Assert.NotNull(parser.GetOutputDescriptor(settings));
+            settings.AccountKeySettings[0].RootFingerprint = null;
+            Assert.Null(parser.GetOutputDescriptor(settings));
+            settings.AccountKeySettings[0].RootFingerprint = HDFingerprint.Parse("12345678");
+            settings.AccountKeySettings[0].AccountKey = new ExtKey().Neuter().GetWif(network.NBitcoinNetwork);
+            Assert.Null(parser.GetOutputDescriptor(settings));
+        }
+
+        [Theory]
+        [InlineData("LTC", true)]
+        [InlineData("DOGE", true)]
+        [InlineData("LBTC", false)]
+        public void DescriptorExportChecksNetworkAndOptions(string cryptoCode, bool supported)
+        {
+            var network = CreateNetworkProvider().GetNetwork<BTCPayNetwork>(cryptoCode);
+            var factory = network.NBXplorerNetwork.DerivationStrategyFactory;
+            var key = new ExtKey().Neuter();
+            var settings = new DerivationSchemeSettings(factory.CreateDirectDerivationStrategy(key, new()
+            {
+                ScriptPubKeyType = ScriptPubKeyType.Legacy
+            }), network);
+            settings.AccountKeySettings[0].RootFingerprint = HDFingerprint.Parse("12345678");
+            settings.AccountKeySettings[0].AccountKeyPath = new KeyPath("44'/1'/0'");
+            var parser = network.GetDerivationSchemeParser();
+            var exported = parser.GetOutputDescriptor(settings);
+            Assert.Equal(supported, exported != null);
+            if (supported)
+            {
+                var imported = parser.ParseOD(exported);
+                Assert.Equal(settings.AccountDerivation.GetLineFor(DerivationFeature.Deposit).Derive(3).ScriptPubKey,
+                    imported.AccountDerivation.GetLineFor(DerivationFeature.Deposit).Derive(3).ScriptPubKey);
+            }
+            settings.AccountDerivation = factory.CreateDirectDerivationStrategy(key, new()
+            {
+                ScriptPubKeyType = ScriptPubKeyType.Legacy,
+                AdditionalOptions = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(
+                    new Dictionary<string, string> { ["unknown"] = null })
+            });
+            Assert.Null(parser.GetOutputDescriptor(settings));
+        }
+
+        [Fact]
+        public void DescriptorExportMatchesMultisigOriginsByKey()
+        {
+            var network = CreateNetworkProvider().BTC;
+            var parser = network.GetDerivationSchemeParser();
+            var key1 = new ExtKey().Neuter().GetWif(network.NBitcoinNetwork);
+            var key2 = new ExtKey().Neuter().GetWif(network.NBitcoinNetwork);
+            var settings = parser.ParseOD($"wsh(multi(2,[aaaaaaaa/48h/1h/0h]{key1}/**,[bbbbbbbb/48h/1h/1h]{key2}/**))");
+            var expected = parser.GetOutputDescriptor(settings);
+            Array.Reverse(settings.AccountKeySettings);
+            Assert.Equal(expected, parser.GetOutputDescriptor(settings));
+            settings.AccountKeySettings[0].AccountKeyPath = null;
+            Assert.Null(parser.GetOutputDescriptor(settings));
+
+            // The same xpub with conflicting saved origins is ambiguous.
+            settings.AccountKeySettings[0].AccountKey = key1;
+            settings.AccountKeySettings[0].AccountKeyPath = KeyPath.Empty;
+            Assert.Null(parser.GetOutputDescriptor(settings));
         }
 
         [Fact]

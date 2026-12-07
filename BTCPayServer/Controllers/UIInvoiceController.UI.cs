@@ -20,7 +20,6 @@ using BTCPayServer.Models.PaymentRequestViewModels;
 using BTCPayServer.Payments;
 using BTCPayServer.Payments.Lightning;
 using BTCPayServer.Payouts;
-using BTCPayServer.Plugins.Translations;
 using BTCPayServer.Plugins.Wallets;
 using BTCPayServer.Plugins.Webhooks.Views;
 using BTCPayServer.Rating;
@@ -58,7 +57,7 @@ namespace BTCPayServer.Controllers
         static readonly HashSet<string> InvoiceAdditionalDataExclude;
 
         [HttpGet("invoices/{invoiceId}/deliveries/{deliveryId}/request")]
-        [Authorize(AuthenticationSchemes = AuthenticationSchemes.Cookie)]
+        [Authorize(Policy = Policies.CanViewInvoices, AuthenticationSchemes = AuthenticationSchemes.Cookie)]
         public async Task<IActionResult> WebhookDelivery(string invoiceId, string deliveryId)
         {
             var invoice = (await _InvoiceRepository.GetInvoices(new InvoiceQuery
@@ -197,7 +196,7 @@ namespace BTCPayServer.Controllers
         }
 
         [XFrameOptions(null)]
-        [StorefrontRoute]
+        [Storefront]
         [HttpGet("i/{invoiceId}/receipt")]
         public async Task<IActionResult> InvoiceReceipt(string invoiceId, [FromQuery] bool print = false)
         {
@@ -770,7 +769,7 @@ namespace BTCPayServer.Controllers
         [AcceptMediaTypeConstraint("application/bitcoin-paymentrequest", false)]
         [XFrameOptions(null)]
         [ReferrerPolicy("origin")]
-        [StorefrontRoute]
+        [Storefront]
         public async Task<IActionResult> Checkout(string invoiceId, string? paymentMethodId = null,
             [FromQuery] string? view = null)
         {
@@ -1077,12 +1076,9 @@ namespace BTCPayServer.Controllers
                 leases.Add(_EventAggregator.SubscribeAsync<Events.InvoiceDataChangedEvent>(async o => await NotifySocket(webSocket, o.InvoiceId, invoiceId)));
                 leases.Add(_EventAggregator.SubscribeAsync<Events.InvoiceNewPaymentDetailsEvent>(async o => await NotifySocket(webSocket, o.InvoiceId, invoiceId)));
                 leases.Add(_EventAggregator.SubscribeAsync<Events.InvoiceEvent>(async o => await NotifySocket(webSocket, o.Invoice.Id, invoiceId)));
-                while (true)
-                {
-                    var message = await webSocket.ReceiveAndPingAsync(DummyBuffer, cancellationToken);
-                    if (message.MessageType == WebSocketMessageType.Close)
-                        break;
-                }
+                var message = await webSocket.ReceiveAndPingAsync(DummyBuffer, cancellationToken);
+                if (message.MessageType != WebSocketMessageType.Close)
+                    webSocket.Abort();
             }
             catch (WebSocketException) { }
             finally

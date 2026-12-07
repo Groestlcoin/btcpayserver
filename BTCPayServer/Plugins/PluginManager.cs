@@ -17,7 +17,6 @@ using BTCPayServer.Plugins.Dotnet;
 using BTCPayServer.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -197,10 +196,6 @@ namespace BTCPayServer.Plugins
             var logger = loggerFactory.CreateLogger(typeof(PluginManager));
             var pluginsFolder = new DataDirectories().Configure(config).PluginDir;
 
-            serviceCollection.Configure<KestrelServerOptions>(options =>
-            {
-                options.Limits.MaxRequestBodySize = int.MaxValue; // if don't set default value is: 30 MB
-            });
             logger.LogInformation($"Loading plugins from {pluginsFolder}");
             Directory.CreateDirectory(pluginsFolder);
             ExecuteCommands(pluginsFolder);
@@ -332,7 +327,23 @@ namespace BTCPayServer.Plugins
 				}
             }
 
-            pluginLoadingContexts.TopologicalSort();
+            try
+            {
+                pluginLoadingContexts.TopologicalSort();
+            }
+            catch (Exception e) when (pluginLoadingContexts.Any(plugin => !plugin.Instance.SystemPlugin))
+            {
+                logger.LogError(e, "Plugin dependency sorting failed, disabling all external plugins.");
+                foreach (var plugin in pluginLoadingContexts.Where(plugin => !plugin.Instance.SystemPlugin))
+                {
+                    plugin.Phase = PluginLifecyclePhase.PluginValidation;
+                    RecordPluginFailure(plugin, e, PluginFailureAttribution.PossiblyInvolvedCulpritUnknown);
+                    toDisable.Add(plugin);
+                }
+                foreach (var plugin in toDisable.DistinctBy(plugin => plugin.Identifier, StringComparer.OrdinalIgnoreCase))
+                    DisablePlugin(plugin);
+                throw new ConfigException("Plugin dependency sorting failed. All external plugins will be disabled and the server will restart.");
+            }
             var loadedPlugins = new List<PluginLoadingContext>();
             foreach (var preloadedPlugin in pluginLoadingContexts)
             {
@@ -621,19 +632,28 @@ namespace BTCPayServer.Plugins
 
         public static void CancelCommands(string pluginDir, string plugin)
         {
-            var cmds = GetPendingCommands(pluginDir).Where(tuple =>
+            var pendingCommands = GetPendingCommands(pluginDir);
+            var cancelledPluginNames = pendingCommands
+                .Where(tuple => tuple.plugin.Equals(plugin, StringComparison.InvariantCultureIgnoreCase))
+                .Select(tuple => tuple.plugin)
+                .Append(plugin)
+                .Distinct(StringComparer.Ordinal);
+            var remainingCommands = pendingCommands.Where(tuple =>
                 !tuple.plugin.Equals(plugin, StringComparison.InvariantCultureIgnoreCase)).ToArray();
-            AssertSafeName(pluginDir, plugin);
-            if (File.Exists(Path.Join(pluginDir, plugin + BTCPayPluginSuffix)))
+
+            foreach (var cancelledPluginName in cancelledPluginNames)
             {
-                File.Delete(Path.Join(pluginDir, plugin + BTCPayPluginSuffix));
+                AssertSafeName(pluginDir, cancelledPluginName);
+                var pluginFile = Path.Join(pluginDir, cancelledPluginName + BTCPayPluginSuffix);
+                if (File.Exists(pluginFile))
+                    File.Delete(pluginFile);
+                var manifestFile = Path.Join(pluginDir, cancelledPluginName + ".json");
+                if (File.Exists(manifestFile))
+                    File.Delete(manifestFile);
             }
-            if (File.Exists(Path.Join(pluginDir, plugin + ".json")))
-            {
-                File.Delete(Path.Join(pluginDir, plugin + ".json"));
-            }
+
             File.Delete(Path.Join(pluginDir, "commands"));
-            QueueCommands(pluginDir, cmds);
+            QueueCommands(pluginDir, remainingCommands);
         }
 
         private static void AssertSafeName(string pluginDir, string plugin)

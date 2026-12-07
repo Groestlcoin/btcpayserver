@@ -28,8 +28,9 @@ public class FormTests : UnitTestBase
         var input = new Field { Name = "reference", Type = "text", Value = oversized };
         var textarea = new Field { Name = "notes", Type = "textarea", Value = oversized };
 
-        new HtmlInputFormProvider().Validate(new Form(), input);
-        new HtmlTextareaFormProvider().Validate(new Form(), textarea);
+        var context = new FormComponentContext(new Form());
+        new HtmlInputFormProvider().Validate(context, input);
+        new HtmlTextareaFormProvider().Validate(context, textarea);
 
         Assert.NotEmpty(input.ValidationErrors);
         Assert.NotEmpty(textarea.ValidationErrors);
@@ -40,8 +41,128 @@ public class FormTests : UnitTestBase
             Type = "fieldset",
             Value = "forged"
         };
-        new HtmlFieldsetFormProvider().Validate(new Form(), fieldset);
+        new HtmlFieldsetFormProvider().Validate(context, fieldset);
         Assert.Null(fieldset.Value);
+    }
+
+    [Theory]
+    [InlineData("validate", 4)]
+    [InlineData("invoice", 5)]
+    [InlineData("get", 3)]
+    [InlineData("set", 3)]
+    [Trait("FastTest", "FastTest")]
+    public void FormProvidersShareContextWithinEachPass(string operation, int expectedCalls)
+    {
+        var provider = new ContextTrackingFormProvider();
+        var service = new FormDataService(null!, new FormComponentProviders(
+        [
+            provider,
+            new HtmlFieldsetFormProvider()
+        ]));
+        var reference = new Field { Name = "reference", Type = "tracked", Value = "hello" };
+        var form = new Form
+        {
+            Fields =
+            [
+                new Field { Name = "invoice_amount", Type = "tracked", Value = "2" },
+                new Field { Name = "invoice_currency", Type = "tracked", Value = "USD" },
+                new Field { Name = "details", Type = "fieldset", Fields = [reference] }
+            ]
+        };
+
+        FormComponentContext previousContext = null;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            provider.Contexts.Clear();
+            switch (operation)
+            {
+                case "validate":
+                    Assert.True(service.Validate(form, new ModelStateDictionary()));
+                    break;
+                case "invoice":
+                    var invoice = service.GenerateInvoiceParametersFromForm(form);
+                    Assert.Equal(2m, invoice.Amount);
+                    Assert.Equal("hello", invoice.Metadata["details"]["reference"]);
+                    break;
+                case "get":
+                    Assert.Equal("hello", service.GetValues(form)["details"]["reference"]);
+                    break;
+                case "set":
+                    reference.Value = null;
+                    service.SetValues(form, new JObject
+                    {
+                        ["invoice_amount"] = "2",
+                        ["invoice_currency"] = "USD",
+                        ["details"] = new JObject { ["reference"] = "hello" }
+                    });
+                    Assert.Equal("hello", reference.Value);
+                    break;
+            }
+
+            Assert.Equal(expectedCalls, provider.Contexts.Count);
+            var context = provider.Contexts[0];
+            Assert.NotSame(previousContext, context);
+            Assert.Same(form, context.Form);
+            Assert.Same(reference, context.FieldsByFullName["details_reference"]);
+            Assert.All(provider.Contexts, item => Assert.Same(context, item));
+            previousContext = context;
+        }
+    }
+
+    private class ContextTrackingFormProvider : IFormComponentProvider
+    {
+        public List<FormComponentContext> Contexts { get; } = new();
+        public string View => null;
+
+        public void Register(FormComponentRegistrationContext context)
+            => context.TypeToComponentProvider.Add("tracked", this);
+
+        public void Validate(FormComponentContext context, Field field) => Contexts.Add(context);
+
+        public string GetValue(FormComponentContext context, Field field)
+        {
+            Contexts.Add(context);
+            return field.Value;
+        }
+
+        public void SetValue(FormComponentContext context, Field field, JToken value)
+        {
+            Contexts.Add(context);
+            field.Value = value.ToString();
+        }
+    }
+
+    [Fact]
+    [Trait("FastTest", "FastTest")]
+    public void MirrorLookupsReflectFieldChangesBetweenPasses()
+    {
+        var (service, form) = CreateMappedPriceForm("invoice_amount", "3", null);
+        var source = form.Fields[0];
+        var mirror = form.Fields[1];
+        form.Fields.Remove(source);
+        var group = new Field { Name = "order", Type = "fieldset", Fields = [source] };
+        form.Fields.Add(group);
+        mirror.Value = "order_quantity";
+
+        Assert.True(service.Validate(form, new ModelStateDictionary()));
+        Assert.Equal(2m, service.GenerateInvoiceParametersFromForm(form).Amount);
+
+        group.Name = "purchase";
+        mirror.Value = "purchase_quantity";
+        source.Value = "0";
+        Assert.True(service.Validate(form, new ModelStateDictionary()));
+        Assert.Equal("0", service.GetValue(form, mirror));
+        Assert.Equal("0", service.GetValue(form, "invoice_amount"));
+        Assert.Equal("0", service.GetValues(form)["invoice_amount"]);
+        Assert.Equal(0m, service.GenerateInvoiceParametersFromForm(form).Amount);
+
+        group.Fields.Remove(source);
+        group.Fields.Add(new Field { Name = "quantity", Type = "number", Value = "3" });
+        Assert.Equal(2m, service.GenerateInvoiceParametersFromForm(form).Amount);
+
+        group.Fields.Clear();
+        Assert.False(service.Validate(form, new ModelStateDictionary()));
+        Assert.Null(service.GetValue(form, mirror));
     }
 
     [Fact]
@@ -89,6 +210,79 @@ public class FormTests : UnitTestBase
         Assert.False(modelState.IsValid);
     }
 
+
+    [Theory]
+    [InlineData("invoice_amount", "3 ", null)]
+    [InlineData("invoice_amount", null, "invoice_amount_adjustment")]
+    [InlineData("invoice_amount_adjustment", "3 ", "invoice_amount")]
+    [InlineData("invoice_amount_multiply_adjustment", "3 ", "invoice_amount")]
+    [InlineData("invoice_amount_adjustment", null, null)]
+    [InlineData("invoice_amount_multiply_adjustment", null, null)]
+    [Trait("FastTest", "FastTest")]
+    public void UnresolvedMappedPricesCannotGenerateInvoices(string priceField, string value, string extraField)
+    {
+        var (service, form) = CreateMappedPriceForm(priceField, value, extraField);
+
+        // These inputs remain valid for information-only forms, but cannot determine an invoice price.
+        Assert.True(service.Validate(form, new ModelStateDictionary()));
+        Assert.Throws<FormatException>(() => service.GenerateInvoiceParametersFromForm(form));
+    }
+
+    [Theory]
+    [InlineData("invoice_amount", "3", null, 2)]
+    [InlineData("invoice_amount", "0", null, 0)]
+    [InlineData("invoice_amount_adjustment", "3", null, 2)]
+    [InlineData("invoice_amount_adjustment", "3", "invoice_amount", 3)]
+    [InlineData("invoice_amount_multiply_adjustment", "3", "invoice_amount", 2)]
+    [InlineData("invoice_amount_adjustment", null, "invoice_amount", 1)]
+    [InlineData("invoice_amount_multiply_adjustment", null, "invoice_amount", 1)]
+    [Trait("FastTest", "FastTest")]
+    public void ResolvedPricesAndEmptyOptionalAdjustmentsCanGenerateInvoices(string priceField, string value,
+        string extraField, decimal expected)
+    {
+        var (service, form) = CreateMappedPriceForm(priceField, value, extraField);
+
+        Assert.Equal(expected, service.GenerateInvoiceParametersFromForm(form).Amount);
+    }
+
+    [Fact]
+    [Trait("FastTest", "FastTest")]
+    public void IntentionalTopUpFormsCanStillGenerateInvoices()
+    {
+        var (service, form) = CreateMappedPriceForm("invoice_amount", null, null);
+        form.Fields[1].AdditionalData.Clear();
+
+        Assert.Null(service.GenerateInvoiceParametersFromForm(form).Amount);
+        Assert.Null(service.GenerateInvoiceParametersFromForm(new Form()).Amount);
+    }
+
+    private static (FormDataService Service, Form Form) CreateMappedPriceForm(string priceField, string value,
+        string extraField)
+    {
+        var service = new FormDataService(null!, new FormComponentProviders(
+        [
+            new HtmlInputFormProvider(),
+            new FieldValueMirror()
+        ]));
+        var form = new Form
+        {
+            Fields =
+            [
+                new Field { Name = "quantity", Type = "number", Value = value },
+                new Field
+                {
+                    Name = priceField, Type = "mirror", Value = "quantity",
+                    AdditionalData = new Dictionary<string, JToken>
+                    {
+                        ["valuemap"] = new JObject { ["0"] = "0", ["3"] = "2" }
+                    }
+                }
+            ]
+        };
+        if (extraField is not null)
+            form.Fields.Add(new Field { Name = extraField, Type = "hidden", Constant = true, Value = "1" });
+        return (service, form);
+    }
 
     [Fact(Timeout = TestUtils.TestTimeout)]
     [Trait("Integration", "Integration")]  

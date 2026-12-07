@@ -96,19 +96,6 @@
         </div>
         <span asp-validation-for="Enabled" class="text-danger"></span>
     </div>
-    @if (Model.CanUsePayJoin)
-    {
-        <div class="form-group mt-n2">
-            <div class="d-flex align-items-center">
-                <input asp-for="PayJoinEnabled" type="checkbox" class="btcpay-toggle me-3"/>
-                <label asp-for="PayJoinEnabled" class="form-check-label me-1"></label>
-                <a href="https://docs.btcpayserver.org/Payjoin/" target="_blank" rel="noreferrer noopener" title="@StringLocalizer["More information..."]">
-                    <vc:icon symbol="info"/>
-                </a>
-            </div>
-            <span asp-validation-for="PayJoinEnabled" class="text-danger"></span>
-        </div>
-    }
     @if (Model.CanSetupMultiSig)
     {
         <div class="form-group my-4">
@@ -140,6 +127,18 @@
             </button>
         </div>
     </div>
+    @if (!string.IsNullOrEmpty(Model.OutputDescriptor))
+    {
+        <div class="form-group wallet-settings__output-descriptor">
+            <label asp-for="OutputDescriptor" class="form-label"></label>
+            <div class="input-group clipboard-button" data-clipboard="@Model.OutputDescriptor">
+                <input asp-for="OutputDescriptor" class="form-control wallet-settings__output-descriptor-value" readonly />
+                <button type="button" class="btn btn-outline-secondary px-3" title="@StringLocalizer["Copy output descriptor"]">
+                    <vc:icon symbol="actions-copy" />
+                </button>
+            </div>
+        </div>
+    }
     @if (!string.IsNullOrEmpty(Model.DerivationSchemeInput) && Model.DerivationSchemeInput != Model.DerivationScheme)
     {
         <div class="form-group">

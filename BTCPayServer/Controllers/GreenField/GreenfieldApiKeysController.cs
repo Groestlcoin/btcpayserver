@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using BTCPayServer.Abstractions.Constants;
@@ -49,6 +50,24 @@ namespace BTCPayServer.Controllers.Greenfield
             request ??= new CreateApiKeyRequest();
             request.Permissions ??= System.Array.Empty<Permission>();
 
+            if (!APIKeyPathPolicy.TryParse(request.PathPolicy, out _, out var policyError))
+            {
+                request.AddModelError(r => r.PathPolicy, policyError, this);
+                return this.CreateValidationError(ModelState);
+            }
+
+            if (request.ExpiresAt is { } expiresAt && expiresAt <= DateTimeOffset.UtcNow)
+            {
+                request.AddModelError(r => r.ExpiresAt, "Expiration must be in the future.", this);
+                return this.CreateValidationError(ModelState);
+            }
+
+            if (request.Permissions.Length > 100)
+            {
+                request.AddModelError(r => r.Permissions, "At most 100 permissions are allowed.", this);
+                return this.CreateValidationError(ModelState);
+            }
+
             var grantedPermissions = Permission.ToPermissions(User.Claims
                 .Where(c => c.Type == GreenfieldConstants.ClaimTypes.Permission)
                 .Select(c => c.Value)
@@ -77,9 +96,11 @@ namespace BTCPayServer.Controllers.Greenfield
             var key = APIKeyRepository.New();
             key.UserId = userId;
             key.Label = request.Label;
+            key.ExpiresAt = request.ExpiresAt?.ToUniversalTime();
             key.SetBlob(new APIKeyBlob()
             {
-                Permissions = requestedPermissions.Select(p => p.ToString()).ToArray()
+                Permissions = requestedPermissions.Select(p => p.ToString()).ToArray(),
+                PathPolicy = string.IsNullOrWhiteSpace(request.PathPolicy) ? null : request.PathPolicy
             });
             await apiKeyRepository.CreateKey(key);
             return Ok(FromModel(key));
@@ -123,7 +144,9 @@ namespace BTCPayServer.Controllers.Greenfield
             Permissions = Permission.ToPermissions(data.GetBlob().Permissions).ToArray(),
             ApiKey = data.Key,
             Label = data.Label ?? string.Empty,
-            Created = data.CreatedAt
+            Created = data.CreatedAt,
+            ExpiresAt = data.ExpiresAt,
+            PathPolicy = data.GetBlob().PathPolicy
         };
     }
 }

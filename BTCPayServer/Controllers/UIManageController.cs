@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Logging;
+using NicolasDorier.RateLimits;
 
 namespace BTCPayServer.Controllers
 {
@@ -39,6 +40,7 @@ namespace BTCPayServer.Controllers
         private readonly CallbackGenerator _callbackGenerator;
         private readonly IHtmlHelper Html;
         private readonly UserService _userService;
+        private readonly BTCPayServerSecurityStampValidator.SecurityStampInvalidator _securityStampInvalidator;
         private readonly UriResolver _uriResolver;
         private readonly FileService _fileService;
         private readonly EventAggregator _eventAggregator;
@@ -65,7 +67,8 @@ namespace BTCPayServer.Controllers
           IHtmlHelper htmlHelper,
           EventAggregator eventAggregator,
           PermissionService permissionService,
-          LocalizerService localizer)
+          LocalizerService localizer,
+          BTCPayServerSecurityStampValidator.SecurityStampInvalidator securityStampInvalidator)
         {
             _userManager = userManager;
             _signInManager = signInManager;
@@ -79,6 +82,7 @@ namespace BTCPayServer.Controllers
             Html = htmlHelper;
             _eventAggregator = eventAggregator;
             _userService = userService;
+            _securityStampInvalidator = securityStampInvalidator;
             _uriResolver = uriResolver;
             _fileService = fileService;
             _localizer = localizer;
@@ -248,16 +252,22 @@ namespace BTCPayServer.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> SendVerificationEmail(IndexViewModel model)
+        public async Task<IActionResult> SendVerificationEmail(IndexViewModel model, [FromServices] IRateLimitService rateLimitService)
         {
             var user = await _userManager.GetUserAsync(User);
             if (user == null)
                 return NotFound();
 
+            if (!user.RequiresEmailConfirmation || user.EmailConfirmed)
+                return RedirectToAction(nameof(Index));
+
             if (!ModelState.IsValid)
             {
                 return View(nameof(Index), await GetIndexViewModel(user, model));
             }
+
+            if (!await rateLimitService.Throttle(ZoneLimits.ForgotPassword, $"verification-email:{user.Id}", HttpContext.RequestAborted))
+                return new TooManyRequestsResult(ZoneLimits.ForgotPassword);
 
             var callbackUrl = await _callbackGenerator.ForEmailConfirmation(user);
             _eventAggregator.Publish(new UserEvent.ConfirmationEmailRequested(user, callbackUrl));
@@ -308,6 +318,7 @@ namespace BTCPayServer.Controllers
                 return View(model);
             }
 
+            _securityStampInvalidator.Invalidate(user.Id);
             await _signInManager.SignInAsync(user, isPersistent: false);
             _logger.LogInformation("User changed their password successfully");
             TempData[WellKnownTempData.SuccessMessage] = StringLocalizer["Your password has been changed."].Value;
