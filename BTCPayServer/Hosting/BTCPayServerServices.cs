@@ -351,7 +351,7 @@ namespace BTCPayServer.Hosting
 
             services.AddHttpClient(LightningLikePayoutHandler.LightningLikePayoutHandlerOnionNamedClient,
                     httpClient => httpClient.MaxResponseContentBufferSize = LightningLikePayoutHandler.MaxLNURLResponseSize)
-                .ConfigurePrimaryHttpMessageHandler<Socks5HttpClientHandler>();
+                .ConfigurePrimaryHttpMessageHandler(sp => ActivatorUtilities.CreateInstance<Socks5HttpClientHandler>(sp));
             services.AddHttpClient(LightningLikePayoutHandler.LightningLikePayoutHandlerClearnetNamedClient,
                     httpClient => httpClient.MaxResponseContentBufferSize = LightningLikePayoutHandler.MaxLNURLResponseSize)
                 .UseSSRFProtection();
@@ -476,7 +476,6 @@ namespace BTCPayServer.Hosting
             services.AddSingleton<IHostedService>(s => s.GetRequiredService<RatesHostedService>());
             services.AddScheduledTask<RatesHostedService>(TimeSpan.FromSeconds(30));
             services.AddSingleton<IHostedService, BackgroundJobSchedulerHostedService>();
-            services.AddSingleton<IHostedService, AppHubStreamer>();
             services.AddSingleton<IHostedService, AppInventoryUpdaterHostedService>();
             services.AddSingleton<IHostedService, TransactionLabelMarkerHostedService>();
             services.AddSingleton<IHostedService, OnChainRateTrackerHostedService>();
@@ -513,6 +512,7 @@ namespace BTCPayServer.Hosting
             services.AddSingleton<IPermissionHandler, BuiltInPermissionHandler>();
             services.AddSingleton<IPermissionScopeProvider, BuiltInPermissionScopeProvider>();
             services.AddSingleton<RouteStoreResolver>();
+            services.AddSingleton<APIKeyPathResolver>();
             services.AddSingleton<BuiltInPermissionScopeProvider.IStoreScopeProvider, BuiltInPermissionScopeProvider.SqlStoreScopeProvider>();
 
             foreach (var routeDataToStoreId in new BuiltInPermissionScopeProvider.RouteValueToStoreIdQuery[]

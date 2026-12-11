@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using BTCPayServer.Abstractions.Extensions;
 using BTCPayServer.Plugins.Crowdfund.Controllers;
 using BTCPayServer.Plugins.Crowdfund.Models;
+using BTCPayServer.Services.Apps;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,9 +11,9 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using NicolasDorier.RateLimits;
 
-namespace BTCPayServer.Services.Apps
+namespace BTCPayServer.Plugins.Crowdfund
 {
-    public class AppHub : Hub
+    public class CrowdfundHub : Hub
     {
         public const string InvoiceCreated = "InvoiceCreated";
         public const string PaymentReceived = "PaymentReceived";
@@ -20,10 +21,12 @@ namespace BTCPayServer.Services.Apps
         public const string InvoiceError = "InvoiceError";
 
         private readonly UICrowdfundController _crowdfundController;
+        private readonly AppService _appService;
 
-        public AppHub(UICrowdfundController crowdfundController)
+        public CrowdfundHub(UICrowdfundController crowdfundController, AppService appService)
         {
             _crowdfundController = crowdfundController;
+            _appService = appService;
         }
 
         public async Task ListenToCrowdfundApp(string appId)
@@ -33,9 +36,14 @@ namespace BTCPayServer.Services.Apps
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, Context.Items["app"].ToString());
                 Context.Items.Remove("app");
             }
+            var app = await _appService.GetApp(appId, CrowdfundAppType.AppType);
+            if (app is null || !app.GetSettings<CrowdfundSettings>().Enabled)
+                return;
+
             Context.Items.Add("app", appId);
             await Groups.AddToGroupAsync(Context.ConnectionId, appId);
         }
+
 
         public async Task CreateInvoice(ContributeToCrowdfund model)
         {
@@ -75,7 +83,7 @@ namespace BTCPayServer.Services.Apps
 
         public static void Register(IEndpointRouteBuilder route)
         {
-            route.MapHub<AppHub>("/apps/hub");
+            route.MapHub<CrowdfundHub>("/apps/hub");
         }
     }
 }
