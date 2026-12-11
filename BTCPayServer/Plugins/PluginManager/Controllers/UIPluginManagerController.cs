@@ -93,7 +93,7 @@ public class UIPluginManagerController(
         [FromForm] bool fromDirectory = false)
     {
         TempData[WellKnownTempData.SuccessMessage] =
-            stringLocalizer["BTCPay will restart momentarily."].Value;
+            stringLocalizer["GRSPay will restart momentarily."].Value;
         logs.PayServer.LogInformation("A soft restart has been requested");
         _ = Task.Delay(3000).ContinueWith(_ => applicationLifetime.StopApplication());
         return RedirectToAction(fromDirectory ? nameof(PluginDirectory) : nameof(ListPlugins));
